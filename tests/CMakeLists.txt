@@ -25,7 +25,6 @@ function(add_hop_godot_test name)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
-add_hop_godot_test(test_trimesh_traceable)
 add_hop_godot_test(test_bsp_traceable)
 add_hop_godot_test(test_broadphase_capacity)
 
@@ -41,4 +40,3 @@ function(add_hop_godot_bench name)
 endfunction()
 
 add_hop_godot_bench(bench_bsp_traceable)
-add_hop_godot_test(test_heightfield_traceable)

@@ -1624,7 +1624,7 @@ private:
 		// live: Godot authors a capsule along Y and a box axis-aligned, and puts the
 		// attitude on the shape as local_rotation (hop_shape_data.cpp). Folded in here,
 		// once, `Rm` is the mover's axes full stop and every case below reads it the
-		// same way — hop_triangle_collision.h composes the same product for the same
+		// same way — hop/traceables/triangle_collision.h composes the same product for the same
 		// reason. A shape with no turn of its own multiplies through exactly.
 		if (const hop::shape<T> *only = single_centred_shape(s)) {
 			hop::mat3<T> full;

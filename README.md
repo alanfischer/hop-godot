@@ -122,7 +122,8 @@ tests/                Standalone C++ tests for the glue code
 
 ## Tests
 
-C++ tests cover the traceables and broadphase with no Godot dependency:
+C++ tests cover the BSP traceable and broadphase with no Godot dependency. The trimesh,
+heightfield and plane traceables live in hop (`hop/traceables/`) and are tested there:
 
 ```bash
 cmake -S tests -B tests/build

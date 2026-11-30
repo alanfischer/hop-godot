@@ -350,7 +350,7 @@ int32_t HopDirectSpaceState::_intersect_shape(const RID &p_shape_rid, const Tran
 			// Perform a narrow-phase overlap test via a zero-direction sweep.
 			// All hop primitives return t=0 when the solid's origin is already inside
 			// (aa_box/sphere/capsule via test_inside; trimesh via the static overlap
-			// path in HopTrimeshTraceable::trace_solid).
+			// path in hop::trimesh_traceable::trace_solid).
 			hop::segment<hop_scalar> seg;
 			seg.set_start_end(pos, pos);
 

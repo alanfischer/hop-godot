@@ -8,9 +8,9 @@
 #include <hop/hop.h>
 #include <memory>
 #include "hop_conversions.h"
-#include "hop_heightfield_traceable.h"
-#include "hop_plane_traceable.h"
-#include "hop_trimesh_traceable.h"
+#include <hop/traceables/heightfield_traceable.h>
+#include <hop/traceables/plane_traceable.h>
+#include <hop/traceables/trimesh_traceable.h>
 
 using namespace godot;
 

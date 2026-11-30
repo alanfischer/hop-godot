@@ -375,7 +375,7 @@ std::shared_ptr<hop::shape<hop_scalar>> HopShapeData::build_shape_geometry(const
 
 		case PhysicsServer3D::SHAPE_WORLD_BOUNDARY: {
 			Plane p = data;
-			auto plane = std::make_unique<HopPlaneTraceable<hop_scalar>>();
+			auto plane = std::make_unique<hop::plane_traceable<hop_scalar>>();
 			plane->set_plane(to_hop(p.normal), to_hop_scalar(p.d));
 			return std::make_shared<hop::shape<hop_scalar>>(std::move(plane));
 		}
@@ -397,7 +397,7 @@ std::shared_ptr<hop::shape<hop_scalar>> HopShapeData::build_shape_geometry(const
 			// the quantized position makes this O(N) — the old linear rescan was
 			// O(N²) and took tens of seconds on large terrain/BSP meshes.
 			std::vector<hop::vec3<hop_scalar>> verts;
-			std::vector<HopTrimeshTraceable<hop_scalar>::triangle> tris;
+			std::vector<hop::trimesh_traceable<hop_scalar>::triangle> tris;
 			std::vector<uintptr_t> faces_of;  // Godot face index per kept triangle
 			verts.reserve(face_count);
 			tris.reserve(tri_count);
@@ -430,7 +430,7 @@ std::shared_ptr<hop::shape<hop_scalar>> HopShapeData::build_shape_geometry(const
 			if (tris.empty())
 				return nullptr;
 
-			auto trimesh = std::make_unique<HopTrimeshTraceable<hop_scalar>>();
+			auto trimesh = std::make_unique<hop::trimesh_traceable<hop_scalar>>();
 			trimesh->build(verts.data(), (int)verts.size(),
 			                         tris.data(), (int)tris.size(),
 			                         backface_collision);
@@ -455,7 +455,7 @@ std::shared_ptr<hop::shape<hop_scalar>> HopShapeData::build_shape_geometry(const
 			// scale, so bake it into the traceable). to_hop is identity, so godot
 			// X/Z/Y map straight through.
 			Vector3 gscale = p_scale.get_scale();
-			auto heightfield = std::make_unique<HopHeightfieldTraceable<hop_scalar>>();
+			auto heightfield = std::make_unique<hop::heightfield_traceable<hop_scalar>>();
 			heightfield->build(w, dp, heights.ptr(), to_hop(gscale), hop::vec3<hop_scalar>());
 			return std::make_shared<hop::shape<hop_scalar>>(std::move(heightfield));
 		}

@@ -9,6 +9,10 @@
 // A traceable implementation for triangle meshes.  Stores triangles as
 // vertices + index triplets and accelerates queries with a BVH over
 // per-triangle AABBs.
+//
+// Each triangle may carry bits, tested against a trace's collide_with_bits; a hit
+// reports the triangle's id as collision::user_id (its index unless set_triangle_ids
+// says otherwise).
 
 template <typename T>
 class HopTrimeshTraceable : public hop::traceable<T> {
@@ -46,11 +50,29 @@ public:
 			entries.push_back({ box, i });
 		}
 		bvh_.build(entries);
+		bits_.clear();
+		ids_.clear();
 
 		// Cache total bound
 		if (!bvh_.empty()) {
 			total_bound_ = bvh_.get_nodes()[0].box;
 		}
+	}
+
+	// One entry per triangle, in build order; empty (the default) gives every triangle
+	// all bits. Call after build().
+	void set_triangle_bits(std::vector<int> bits) {
+		bits_ = std::move(bits);
+		if (!bits_.empty())
+			bits_.resize(tris_.size(), -1);
+	}
+
+	// One id per triangle, in build order; empty (the default) uses the index. Call
+	// after build().
+	void set_triangle_ids(std::vector<uintptr_t> ids) {
+		ids_ = std::move(ids);
+		if (!ids_.empty())
+			ids_.resize(tris_.size());
 	}
 
 	void get_bound(hop::aa_box<T> & result) override {
@@ -60,7 +82,8 @@ public:
 	void trace_segment(hop::collision<T> & result,
 	                   const hop::vec3<T> & position,
 	                   const hop::mat3<T> & orientation,
-	                   const hop::segment<T> & seg) override {
+	                   const hop::segment<T> & seg,
+	                   const hop::trace_query & query) override {
 		// Transform the ray into mesh-local space (mesh verts never move). For a
 		// rotated mesh that's a rotate by Rᵀ about `position`, with the hit mapped
 		// back by R; the common identity case is just the translate, with no matrix
@@ -81,13 +104,16 @@ public:
 		}
 
 		bvh_.query_ray(local_seg.origin, local_seg.direction, [&](int tri_idx, T & best_t) {
+			if (!meets(query, tri_idx) || hoptri::culls_ray(query, normals_[tri_idx], local_seg.direction))
+				return;
 			const auto & t_ = tris_[tri_idx];
 			hop::vec3<T> point, normal;
 			T t = hoptri::ray_triangle(local_seg, verts_[t_.i0], verts_[t_.i1], verts_[t_.i2],
 			                           normals_[tri_idx], point, normal);
-			if (t < best_t && t < result.time) {
+			if (t < best_t && t < result.time && query.accepts(id_of(tri_idx))) {
 				best_t = t;
 				result.time = t;
+				result.user_id = id_of(tri_idx);
 				if (rotated) {
 					hop::mul(result.point, orientation, point);
 					hop::add(result.point, position);
@@ -104,16 +130,18 @@ public:
 	                 hop::solid<T> * s,
 	                 const hop::vec3<T> & position,
 	                 const hop::mat3<T> & orientation,
-	                 const hop::segment<T> & seg, T margin) override {
+	                 const hop::segment<T> & seg, T margin, const hop::trace_query & query) override {
 		static const hop::mat3<T> identity;
 		if (orientation != identity || hoptri::turned_mover(s)) {
 			// Rotated mesh: the shared driver handles the frame transform + mover
 			// spine reduction; we supply only the BVH broadphase over the local AABB.
-			hoptri::trace_solid_rotated(result, s, position, orientation, seg, margin, seam_tol_,
+			hoptri::trace_solid_rotated(result, s, position, orientation, seg, margin, seam_tol_, query,
 			    [&](const hop::aa_box<T> & q, auto && visit) {
 				    bvh_.query_aabb(q, [&](int tri_idx) {
+					    if (!meets(query, tri_idx))
+						    return;
 					    const auto & tri = tris_[tri_idx];
-					    visit(verts_[tri.i0], verts_[tri.i1], verts_[tri.i2], normals_[tri_idx]);
+					    visit(verts_[tri.i0], verts_[tri.i1], verts_[tri.i2], normals_[tri_idx], id_of(tri_idx));
 				    });
 			    });
 			return;
@@ -163,12 +191,16 @@ public:
 			bool found = false;
 			T best_depth = T{};
 			bvh_.query_aabb(query_box, [&](int tri_idx) {
+				if (!candidate(query, tri_idx, local_origin))
+					return;
 				const auto & tri = tris_[tri_idx];
-				for (const auto & sh_ptr : s->get_shapes()) {
-					hoptri::recover_shape_vs_triangle(sh_ptr.get(), local_origin, seg, margin, seam_tol_,
-					    verts_[tri.i0], verts_[tri.i1], verts_[tri.i2], normals_[tri_idx],
-					    result, found, best_depth);
-				}
+				hoptri::query_triangle(query, id_of(tri_idx), result, found, best_depth, [&] {
+					for (const auto & sh_ptr : s->get_shapes()) {
+						hoptri::recover_shape_vs_triangle(sh_ptr.get(), local_origin, seg, margin, seam_tol_,
+						    verts_[tri.i0], verts_[tri.i1], verts_[tri.i2], normals_[tri_idx],
+						    result, found, best_depth);
+					}
+				});
 			});
 			return;
 		}
@@ -187,12 +219,18 @@ public:
 		end_box.maxs.z = end.z + swept_box.maxs.z;
 		query_box.merge(end_box);
 
+		bool found = false;
+		T best_depth = T {};
 		bvh_.query_aabb(query_box, [&](int tri_idx) {
+			if (!candidate(query, tri_idx, local_origin))
+				return;
 			const auto & tri = tris_[tri_idx];
-			for (const auto & sh_ptr : s->get_shapes()) {
-				hoptri::sweep_shape_vs_triangle(sh_ptr.get(), local_origin, seg, margin, seam_tol_,
-				    verts_[tri.i0], verts_[tri.i1], verts_[tri.i2], normals_[tri_idx], result);
-			}
+			hoptri::query_triangle(query, id_of(tri_idx), result, found, best_depth, [&] {
+				for (const auto & sh_ptr : s->get_shapes()) {
+					hoptri::sweep_shape_vs_triangle(sh_ptr.get(), local_origin, seg, margin, seam_tol_,
+					    verts_[tri.i0], verts_[tri.i1], verts_[tri.i2], normals_[tri_idx], result);
+				}
+			});
 		});
 	}
 
@@ -200,6 +238,8 @@ private:
 	std::vector<hop::vec3<T>> verts_;
 	std::vector<triangle> tris_;
 	std::vector<hop::vec3<T>> normals_;
+	std::vector<int> bits_;
+	std::vector<uintptr_t> ids_;
 	hop::bvh<T, int> bvh_;
 	hop::aa_box<T> total_bound_;
 	bool backface_collision_ = false;
@@ -210,6 +250,18 @@ private:
 	// ~1cm at the game's scale: bridges sub-cm mesh seams without papering over
 	// real holes.
 	T seam_tol_ = tr::from_int(1) / tr::from_int(100);
+
+	uintptr_t id_of(int tri) const {
+		return ids_.empty() ? static_cast<uintptr_t>(tri) : ids_[tri];
+	}
+
+	bool meets(const hop::trace_query & query, int tri) const {
+		return query.meets(bits_.empty() ? -1 : bits_[tri]);
+	}
+
+	bool candidate(const hop::trace_query & query, int tri, const hop::vec3<T> & local_origin) const {
+		return meets(query, tri) && !hoptri::culls_solid(query, normals_[tri], verts_[tris_[tri].i0], local_origin);
+	}
 
 	void tri_aabb(int idx, hop::aa_box<T> & box) const {
 		auto & t = tris_[idx];

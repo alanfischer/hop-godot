@@ -43,8 +43,12 @@ static std::unique_ptr<HopHeightfieldTraceable<T>> make_field(const Slope & s, b
 struct Drop { T lowest; T final_height; };
 
 // Drops a body (a sphere of radius hy, or a box of half-extents hx,hy,hz turned by
-// `yaw`) from 1 above the ground at the origin; returns its centre's lowest and final
-// height over the ground below it, while it is still over the grid.
+// `yaw`) from 1 above the ground at the origin; returns its centre's lowest height over
+// the ground below it, and its height once it has come to rest, while it is still over
+// the grid. Dead drops, no bounce: at the default restitution a box landing on a corner
+// tumbles down the slope for seconds, or all the way off it, and which one swings on any
+// change to the solver. Sinking is what is under test, so the rest height is read when it
+// rests rather than at a fixed tick.
 static Drop drop(const Slope & s, bool turned, bool box, T hx, T hy, T hz, T yaw) {
 	hop::simulator<T> sim;
 	sim.set_gravity(vec(0, -20, 0));
@@ -54,6 +58,7 @@ static Drop drop(const Slope & s, bool turned, bool box, T hx, T hy, T hz, T yaw
 	auto world = std::make_shared<hop::solid<T>>();
 	world->set_infinite_mass();
 	world->set_coefficient_of_gravity(T {});
+	world->set_coefficient_of_restitution(T {});
 	world->add_shape(std::make_shared<hop::shape<T>>(make_field(s, turned)));
 	if (turned)
 		world->set_orientation(hop::mat3<T>(-1, 0, 0, 0, 1, 0, 0, 0, -1));
@@ -72,6 +77,7 @@ static Drop drop(const Slope & s, bool turned, bool box, T hx, T hy, T hz, T yaw
 	}
 	// Unit mass, and the solid's own inertia: hop-godot derives it from the shape the same way.
 	body->set_mass((T)1);
+	body->set_coefficient_of_restitution(T {});
 	if (box)
 		body->set_inertia(vec((hy * hy + hz * hz) / 3, (hx * hx + hz * hz) / 3, (hx * hx + hy * hy) / 3));
 	else
@@ -86,7 +92,8 @@ static Drop drop(const Slope & s, bool turned, bool box, T hx, T hy, T hz, T yaw
 
 	Drop d {1e9, 0};
 	const T edge = (N - 1) * 0.5 * CELL - 3;
-	for (int i = 0; i < 300; ++i) {
+	int still = 0;
+	for (int i = 0; i < 900 && still < 30; ++i) {
 		sim.update((T)(1.0 / 60.0));
 		V p = body->get_position();
 		if (std::fabs(p.x) > edge || std::fabs(p.z) > edge)
@@ -94,6 +101,8 @@ static Drop drop(const Slope & s, bool turned, bool box, T hx, T hy, T hz, T yaw
 		d.final_height = p.y - s.at(p.x, p.z);
 		if (d.final_height < d.lowest)
 			d.lowest = d.final_height;
+		const bool resting = hop::length(body->get_velocity()) < 0.05 && hop::length(body->get_angular_velocity()) < 0.1;
+		still = resting ? still + 1 : 0;
 	}
 	return d;
 }

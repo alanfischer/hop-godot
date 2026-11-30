@@ -1006,7 +1006,7 @@ public:
 	void trace_segment(hop::collision<T> &result,
 	                   const hop::vec3<T> &position,
 	                   const hop::mat3<T> &orientation,
-	                   const hop::segment<T> &seg) override {
+	                   const hop::segment<T> &seg, const hop::trace_query &) override {
 		if (model_ == nullptr) return;
 		hop::vec3<T> lo, ld;
 		to_local(seg.origin, seg.direction, position, orientation, lo, ld);
@@ -1096,7 +1096,7 @@ public:
 	                 hop::solid<T> *s,
 	                 const hop::vec3<T> &position,
 	                 const hop::mat3<T> &orientation,
-	                 const hop::segment<T> &seg, T margin) override {
+	                 const hop::segment<T> &seg, T margin, const hop::trace_query &) override {
 		if (model_ == nullptr) return;
 
 		// The mover's own box, in GoldSrc units, picks the hull. Its offset is what

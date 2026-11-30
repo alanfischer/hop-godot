@@ -72,7 +72,7 @@ static hop::collision<T> probe_static(HopTrimeshTraceable<T> & mesh,
 	seg.set_start_end(center, center); // zero direction → static-overlap path
 	hop::collision<T> c; c.reset();
 	static const hop::mat3<T> identity;
-	mesh.trace_solid(c, body, vec(0, 0, 0), identity, seg, T {});
+	mesh.trace_solid(c, body, vec(0, 0, 0), identity, seg, T {}, hop::default_trace_query);
 	return c;
 }
 
@@ -85,7 +85,7 @@ static hop::collision<T> probe_swept(HopTrimeshTraceable<T> & mesh,
 	seg.set_start_end(center, end);
 	hop::collision<T> c; c.reset();
 	static const hop::mat3<T> identity;
-	mesh.trace_solid(c, body, vec(0, 0, 0), identity, seg, T {});
+	mesh.trace_solid(c, body, vec(0, 0, 0), identity, seg, T {}, hop::default_trace_query);
 	return c;
 }
 
@@ -434,7 +434,7 @@ static void test_box_mover_vs_rotated_mesh() {
 		hop::segment<T> seg;
 		seg.set_start_end(center, vec(center.x + motion.x, center.y + motion.y, center.z + motion.z));
 		hop::collision<T> c; c.reset();
-		mesh->trace_solid(c, box.get(), vec(0, 0, 0), Rz90, seg, T {});
+		mesh->trace_solid(c, box.get(), vec(0, 0, 0), Rz90, seg, T {}, hop::default_trace_query);
 		return c;
 	};
 
@@ -504,6 +504,102 @@ static void test_a_box_on_a_mesh_floor_gets_a_patch() {
 	       points, (double)box->get_position().y);
 }
 
+// --- Trace queries: per-triangle bits, back-face culling, the veto, user_id ---
+// Two up-facing floors: y=0 (triangles 0,1, bits 1) and y=2 (triangles 2,3, bits 2).
+static void test_trace_query() {
+	std::vector<V> verts; std::vector<Tri> tris;
+	flat_quad(verts, tris, true);
+	const int base = (int)verts.size();
+	flat_quad(verts, tris, true);
+	for (int k = base; k < (int)verts.size(); ++k) verts[k].y = 2;
+	auto mesh = make_mesh(verts, tris);
+	mesh->set_triangle_bits({ 1, 1, 2, 2 });
+	static const hop::mat3<T> identity;
+
+	auto ray = [&](T from, T to, const hop::trace_query & q) {
+		hop::segment<T> seg;
+		seg.set_start_end(vec(0.3, from, 0.2), vec(0.3, to, 0.2));
+		hop::collision<T> c; c.reset();
+		mesh->trace_segment(c, vec(0, 0, 0), identity, seg, q);
+		return c;
+	};
+	hop::trace_query lower;
+	lower.collide_with_bits = 1;
+	hop::trace_query not_upper;
+	not_upper.accept = [](uintptr_t id) { return id < 2; };
+	hop::trace_query front;
+	front.cull_back_faces = true;
+
+	hop::collision<T> c = ray(5, -5, hop::default_trace_query);
+	assert(c.time < 1 && approx(c.point.y, 2) && c.user_id >= 2);
+	c = ray(5, -5, lower);
+	assert(c.time < 1 && approx(c.point.y, 0) && c.user_id < 2);
+	c = ray(5, -5, not_upper);
+	assert(c.time < 1 && approx(c.point.y, 0) && c.user_id < 2);
+	c = ray(-5, 5, hop::default_trace_query);  // from below: back faces, two-sided by default
+	assert(c.time < 1 && approx(c.point.y, 0));
+	c = ray(-5, 5, front);
+	assert(c.time >= 1);
+
+	// Swept and static solid traces honour the same query.
+	const T r = 0.4, half = 0.5, extent = r + half;
+	auto body = make_capsule(r, half);
+	auto sweep = [&](const V & from, const V & motion, const hop::trace_query & q) {
+		body->set_position(from);
+		hop::segment<T> seg;
+		seg.set_start_end(from, vec(from.x + motion.x, from.y + motion.y, from.z + motion.z));
+		hop::collision<T> h; h.reset();
+		mesh->trace_solid(h, body.get(), vec(0, 0, 0), identity, seg, T {}, q);
+		return h;
+	};
+	c = sweep(vec(0, 5, 0), vec(0, -10, 0), lower);
+	assert(c.time < 1 && approx(c.point.y, extent, 0.02) && c.user_id < 2);
+	c = sweep(vec(0, 5, 0), vec(0, -10, 0), not_upper);
+	assert(c.time < 1 && approx(c.point.y, extent, 0.02) && c.user_id < 2);
+	c = sweep(vec(0, 2 + extent - 0.05, 0), vec(0, 0, 0), hop::default_trace_query);
+	assert(c.time == T {} && c.user_id >= 2);
+	c = sweep(vec(0, 2 + extent - 0.05, 0), vec(0, 0, 0), lower);
+	assert(c.time >= 1);
+	// Rising into the upper floor from beneath meets its back face.
+	c = sweep(vec(0, 1, 0), vec(0, 3, 0), hop::default_trace_query);
+	assert(c.time < 1 && c.user_id >= 2);
+	c = sweep(vec(0, 1, 0), vec(0, 3, 0), front);
+	assert(c.time >= 1);
+
+	// The rotated-frame driver too.
+	hop::mat3<T> Rz90(0, -1, 0, 1, 0, 0, 0, 0, 1);
+	auto box = make_box(0.4, 0.4, 0.4);
+	auto turned = [&](const hop::trace_query & q) {
+		box->set_position(vec(3, 0, 0));
+		hop::segment<T> seg;
+		seg.set_start_end(vec(3, 0, 0), vec(-3, 0, 0));
+		hop::collision<T> h; h.reset();
+		mesh->trace_solid(h, box.get(), vec(0, 0, 0), Rz90, seg, T {}, q);
+		return h;
+	};
+	// Rz90 turns the y=2 floor into a wall at x=-2 facing -x, and y=0 into one at x=0.
+	c = turned(hop::default_trace_query);
+	assert(c.time < 1 && c.user_id < 2);
+	hop::trace_query upper;
+	upper.collide_with_bits = 2;
+	c = turned(upper);
+	assert(c.time < 1 && c.user_id >= 2);
+	hop::trace_query only_upper;
+	only_upper.accept = [](uintptr_t id) { return id >= 2; };
+	c = turned(only_upper);
+	assert(c.time < 1 && c.user_id >= 2);
+
+	// Ids, when set, are what a hit reports and what the veto is asked about.
+	mesh->set_triangle_ids({ 10, 11, 12, 13 });
+	c = ray(5, -5, hop::default_trace_query);
+	assert(c.time < 1 && c.user_id >= 12);
+	hop::trace_query not_twelve_up;
+	not_twelve_up.accept = [](uintptr_t id) { return id < 12; };
+	c = ray(5, -5, not_twelve_up);
+	assert(c.time < 1 && approx(c.point.y, 0) && (c.user_id == 10 || c.user_id == 11));
+	printf("  trace query: bits, culling, veto and user_id on rays, sweeps, overlaps and turned meshes\n");
+}
+
 int main() {
 	printf("test_trimesh_traceable:\n");
 	test_recovery_front_face();
@@ -519,6 +615,7 @@ int main() {
 	test_contact_point_on_surface();
 	test_box_mover_vs_rotated_mesh();
 	test_a_box_on_a_mesh_floor_gets_a_patch();
+	test_trace_query();
 	printf("ALL PASSED\n");
 	return 0;
 }

@@ -36,7 +36,7 @@ static double stop_height(HopBspTraceable<T> &t, std::shared_ptr<hop::solid<T>> 
 	hop::segment<T> seg;
 	seg.set_start_dir(vec(0, 2, 0), vec(0, -4, 0));
 	c.reset();
-	t.trace_solid(c, s.get(), V {}, floor_rot, seg, T {}, hop::default_trace_query);
+	t.trace_solid(&c, 1, s.get(), V {}, floor_rot, seg, T {}, hop::default_trace_query);
 	assert(c.time < (T)1 && "it reaches the floor");
 	return 2.0 - 4.0 * (double)c.time;
 }
@@ -50,7 +50,7 @@ static hop::collision<T> sweep(HopBspTraceable<T> &t, std::shared_ptr<hop::solid
 	hop::collision<T> c;
 	hop::segment<T> seg;
 	seg.set_start_dir(from, motion);
-	t.trace_solid(c, s.get(), at, rot, seg, margin, hop::default_trace_query);
+	t.trace_solid(&c, 1, s.get(), at, rot, seg, margin, hop::default_trace_query);
 	return c;
 }
 
@@ -875,7 +875,7 @@ static void test_float_instantiation() {
 	hop::collision<float> c2;
 	o.set(0.0f, 3.0f, 0.0f);
 	seg.set_start_dir(o, d);
-	t.trace_solid(c2, s.get(), zero, hop::mat3<float>(), seg, 0.0f, hop::default_trace_query);
+	t.trace_solid(&c2, 1, s.get(), zero, hop::mat3<float>(), seg, 0.0f, hop::default_trace_query);
 	assert(std::fabs(c2.point.y - 0.9f) < 0.02f);
 	printf("  float_instantiation ok\n");
 }
@@ -1247,7 +1247,7 @@ static void test_rotated_box_stops_at_its_rotated_reach() {
 	hop::segment<T> seg;
 	seg.set_start_dir(vec(0, 0.9, 0), vec(0, -1.2, 0));
 	c.reset();
-	t->trace_solid(c, box.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
+	t->trace_solid(&c, 1, box.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
 	assert(c.time < (T)1);
 
 	const double stop_y = 0.9 - 1.2 * (double)c.time;
@@ -1271,8 +1271,8 @@ static void test_unrotated_box_is_unchanged_by_the_oriented_path() {
 	hop::collision<T> a, b;
 	hop::segment<T> seg;
 	seg.set_start_dir(vec(0, 0.4, 0), vec(0, -0.5, 0));
-	a.reset(); t->trace_solid(a, spun.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
-	b.reset(); t->trace_solid(b, plain.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
+	a.reset(); t->trace_solid(&a, 1, spun.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
+	b.reset(); t->trace_solid(&b, 1, plain.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
 	assert(a.time == b.time && "identity orientation must be bit-identical");
 	assert(a.impact.y == b.impact.y && a.normal.y == b.normal.y);
 	printf("  unrotated_box_is_unchanged_by_the_oriented_path ok\n");
@@ -1290,7 +1290,7 @@ static void test_rotated_box_reach_is_symmetric_about_the_turn() {
 		hop::segment<T> seg;
 		seg.set_start_dir(vec(0, 0.9, 0), vec(0, -1.2, 0));
 		c.reset();
-		t->trace_solid(c, box.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
+		t->trace_solid(&c, 1, box.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
 		stops[k] = 0.9 - 1.2 * (double)c.time;
 	}
 	assert(std::fabs(stops[0] - stops[1]) < 1e-6 && "turn direction must not change reach");
@@ -1453,7 +1453,7 @@ static void test_a_rod_reaches_the_same_whichever_axis_its_spine_runs_along() {
 		hop::segment<T> seg;
 		seg.set_start_dir(vec(0, 0.6, 0), vec(0, -0.8, 0));
 		c.reset();
-		t->trace_solid(c, rod.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
+		t->trace_solid(&c, 1, rod.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
 		assert(c.time < (T)1 && "a tilted rod must reach the floor");
 		stops[axis] = 0.6 - 0.8 * (double)c.time;
 		assert(std::fabs(stops[axis] - expect) < 0.004 &&
@@ -1540,7 +1540,7 @@ static void test_a_capsule_stops_at_its_own_reach() {
 	hop::segment<T> seg;
 	seg.set_start_dir(vec(0, 0.6, 0), vec(0, -0.8, 0));
 	c.reset();
-	t->trace_solid(c, rod.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
+	t->trace_solid(&c, 1, rod.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
 	assert(c.time < (T)1);
 	const double stop_y = 0.6 - 0.8 * (double)c.time;
 	assert(std::fabs(stop_y - 0.01) < 0.005 && "a level capsule stops on its radius");
@@ -1656,6 +1656,55 @@ static void test_corners_over_a_ledge_are_not_reported() {
 	printf("  test_corners_over_a_ledge_are_not_reported ok (%d points, none past the edge)\n", points);
 }
 
+// A box shoved into a wall while it rests on the floor, both one BSP model. The
+// traceable reports the wall and the floor (the axis probes, hop #125), so the solver
+// holds both. With one surface a tick it reported the floor and let the box into the
+// wall by more than half its width.
+static void test_a_box_pressed_into_a_wall_on_a_floor_stays_out() {
+	const double fmins[3] = {-4096, -4096, -4096}, fmaxs[3] = {4096, 4096, 0};
+	const double wmins[3] = {0, -4096, -4096}, wmaxs[3] = {4096, 4096, 4096};  // Godot x <= 0
+	const auto map = make_two_brush_map(fmins, fmaxs, wmins, wmaxs, fmins, wmaxs);
+	for (double push : {20.0, 80.0}) {
+		hop::simulator<T> sim;
+		sim.set_gravity(vec(0, -20, 0));
+		auto cfg = sim.get_config();
+		cfg.default_contact_mode = hop::contact_mode::speculative;
+		sim.set_config(cfg);
+		auto world = std::make_shared<hop::solid<T>>();
+		world->set_infinite_mass();
+		world->set_coefficient_of_gravity(0);
+		world->add_shape(std::make_shared<hop::shape<T>>(load(map)));
+		world->set_collision_scope(1);
+		world->set_collide_with_scope(0);
+		sim.add_solid(world);
+		auto box = std::make_shared<hop::solid<T>>();
+		box->add_shape(std::make_shared<hop::shape<T>>(hop::aa_box<T>(vec(-.2, -.2, -.2), vec(.2, .2, .2))));
+		box->set_mass(1);
+		box->set_inertia(vec(.03, .03, .03));
+		box->set_position(vec(.25, .21, 0));
+		sim.add_solid(box);
+		box->set_contact_mode(hop::contact_mode::speculative);
+		box->set_collision_scope(2);
+		box->set_collide_with_scope(1);
+		double wall = 0, floor = 0;
+		for (int i = 0; i < 900; ++i) {
+			box->add_force(vec(-push, 0, 0));
+			sim.update(1.0 / 60.0);
+			if (i < 120)
+				continue;  // past the first impact: what is measured is pressing
+			hop::aa_box<T> bb;
+			box->get_bound_about_position(bb);
+			const V p = box->get_position();
+			wall = std::max(wall, -(p.x + bb.mins.x));
+			floor = std::max(floor, -(p.y + bb.mins.y));
+		}
+		if (wall > 0.005 || floor > 0.005)
+			printf("  FAIL push %.0f: into the wall %.4f, the floor %.4f\n", push, wall, floor);
+		assert(wall <= 0.005 && floor <= 0.005);
+	}
+	printf("  a box pressed into a wall on a floor stays out ok\n");
+}
+
 int main() {
 	printf("test_bsp_traceable\n");
 	test_blob_roundtrip();
@@ -1712,6 +1761,7 @@ int main() {
 	test_a_tilted_box_on_a_bsp_floor_gets_a_patch_and_sleeps();
 	test_a_rod_on_a_bsp_floor_is_held_at_both_ends_and_sleeps();
 	test_corners_over_a_ledge_are_not_reported();
+	test_a_box_pressed_into_a_wall_on_a_floor_stays_out();
 	printf("all bsp traceable tests passed\n");
 	return 0;
 }

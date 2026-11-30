@@ -105,7 +105,7 @@ static void run_depth(int decoys, bool oblique) {
 	hop::bench::go(name, 200000, [&] {
 		c.reset(); c.time = hop::scalar_traits<T>::one();
 		seg.set_start_dir(airborne, vec(0, -10, 0));
-		t->trace_segment(c, V {}, ident, seg);
+		t->trace_segment(c, V {}, ident, seg, hop::default_trace_query);
 	});
 
 	// Swept, clear air: descends and finds nothing. The cheap common case.
@@ -113,7 +113,7 @@ static void run_depth(int decoys, bool oblique) {
 	hop::bench::go(name, 200000, [&] {
 		c.reset(); c.time = hop::scalar_traits<T>::one();
 		seg.set_start_dir(airborne, fall);
-		t->trace_solid(c, gib.get(), V {}, ident, seg, T {});
+		t->trace_solid(&c, 1, gib.get(), V {}, ident, seg, T {}, hop::default_trace_query);
 	});
 
 	// Swept into the floor: descends, splits, stops, walks the witness back.
@@ -121,7 +121,7 @@ static void run_depth(int decoys, bool oblique) {
 	hop::bench::go(name, 200000, [&] {
 		c.reset(); c.time = hop::scalar_traits<T>::one();
 		seg.set_start_dir(vec(0, 0.3, 0), fall);
-		t->trace_solid(c, gib.get(), V {}, ident, seg, T {});
+		t->trace_solid(&c, 1, gib.get(), V {}, ident, seg, T {}, hop::default_trace_query);
 	});
 
 	// Resting and sliding: starts touching, so it takes the sweep path but with a
@@ -130,7 +130,7 @@ static void run_depth(int decoys, bool oblique) {
 	hop::bench::go(name, 200000, [&] {
 		c.reset(); c.time = hop::scalar_traits<T>::one();
 		seg.set_start_dir(resting, slide);
-		t->trace_solid(c, gib.get(), V {}, ident, seg, T {});
+		t->trace_solid(&c, 1, gib.get(), V {}, ident, seg, T {}, hop::default_trace_query);
 	});
 
 	// THE ONE THAT MATTERS: zero direction, at rest on the floor. This is the
@@ -139,7 +139,7 @@ static void run_depth(int decoys, bool oblique) {
 	hop::bench::go(name, 200000, [&] {
 		c.reset(); c.time = hop::scalar_traits<T>::one();
 		seg.set_start_dir(resting, V {});
-		t->trace_solid(c, gib.get(), V {}, ident, seg, T {});
+		t->trace_solid(&c, 1, gib.get(), V {}, ident, seg, T {}, hop::default_trace_query);
 	});
 
 	// Zero direction in clear air: the same path, but nothing near enough to probe
@@ -148,7 +148,7 @@ static void run_depth(int decoys, bool oblique) {
 	hop::bench::go(name, 200000, [&] {
 		c.reset(); c.time = hop::scalar_traits<T>::one();
 		seg.set_start_dir(airborne, V {});
-		t->trace_solid(c, gib.get(), V {}, ident, seg, T {});
+		t->trace_solid(&c, 1, gib.get(), V {}, ident, seg, T {}, hop::default_trace_query);
 	});
 
 	// --- oriented expansion -----------------------------------------------
@@ -166,13 +166,13 @@ static void run_depth(int decoys, bool oblique) {
 	hop::bench::go(name, 200000, [&] {
 		c.reset(); c.time = hop::scalar_traits<T>::one();
 		seg.set_start_dir(vec(0, 0.9, 0), vec(0, -1.2, 0));
-		t->trace_solid(c, turned.get(), V {}, ident, seg, T {});
+		t->trace_solid(&c, 1, turned.get(), V {}, ident, seg, T {}, hop::default_trace_query);
 	});
 	snprintf(name, sizeof(name), "  axis-aligned box: same sweep (AABB expansion)");
 	hop::bench::go(name, 200000, [&] {
 		c.reset(); c.time = hop::scalar_traits<T>::one();
 		seg.set_start_dir(vec(0, 0.9, 0), vec(0, -1.2, 0));
-		t->trace_solid(c, plate.get(), V {}, ident, seg, T {});
+		t->trace_solid(&c, 1, plate.get(), V {}, ident, seg, T {}, hop::default_trace_query);
 	});
 
 }

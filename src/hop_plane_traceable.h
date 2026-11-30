@@ -25,7 +25,7 @@ public:
 	void trace_segment(hop::collision<T> &result,
 	                   const hop::vec3<T> &position,
 	                   const hop::mat3<T> &orientation,
-	                   const hop::segment<T> &seg) override {
+	                   const hop::segment<T> &seg, const hop::trace_query &) override {
 		// The plane normal is authored in local space; a static rotation just turns
 		// it. Working with the world-rotated plane (normal n = R·normal_ through
 		// `position`) needs no query transform and is identity-equivalent — and the
@@ -69,7 +69,7 @@ public:
 	                 hop::solid<T> *s,
 	                 const hop::vec3<T> &position,
 	                 const hop::mat3<T> &orientation,
-	                 const hop::segment<T> &seg, T margin) override {
+	                 const hop::segment<T> &seg, T margin, const hop::trace_query &) override {
 		hop::vec3<T> normal = world_normal(orientation);
 
 		// Find the solid's extent in the negative-normal direction (into the plane)

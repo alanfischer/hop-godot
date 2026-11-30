@@ -398,8 +398,10 @@ std::shared_ptr<hop::shape<hop_scalar>> HopShapeData::build_shape_geometry(const
 			// O(N²) and took tens of seconds on large terrain/BSP meshes.
 			std::vector<hop::vec3<hop_scalar>> verts;
 			std::vector<HopTrimeshTraceable<hop_scalar>::triangle> tris;
+			std::vector<uintptr_t> faces_of;  // Godot face index per kept triangle
 			verts.reserve(face_count);
 			tris.reserve(tri_count);
+			faces_of.reserve(tri_count);
 			std::unordered_map<VertKey, int, VertKeyHash> vert_index;
 			vert_index.reserve(face_count);
 
@@ -422,6 +424,7 @@ std::shared_ptr<hop::shape<hop_scalar>> HopShapeData::build_shape_geometry(const
 				if (i0 == i1 || i1 == i2 || i0 == i2)
 					continue; // degenerate
 				tris.push_back({ i0, i2, i1 }); // GoldSrc BSP uses CW winding from outside → reverse to get outward normals
+				faces_of.push_back(static_cast<uintptr_t>(i));
 			}
 
 			if (tris.empty())
@@ -431,6 +434,9 @@ std::shared_ptr<hop::shape<hop_scalar>> HopShapeData::build_shape_geometry(const
 			trimesh->build(verts.data(), (int)verts.size(),
 			                         tris.data(), (int)tris.size(),
 			                         backface_collision);
+			// A hit names its Godot face (face_index), which a dropped degenerate shifts.
+			if ((int)tris.size() != tri_count)
+				trimesh->set_triangle_ids(std::move(faces_of));
 			return std::make_shared<hop::shape<hop_scalar>>(std::move(trimesh));
 		}
 

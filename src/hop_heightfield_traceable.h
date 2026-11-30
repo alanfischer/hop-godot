@@ -17,6 +17,9 @@
 // time (hop solids carry no scale); the grid is centred on the shape origin,
 // matching HeightMapShape3D. Queries arrive in solid-local space (caller passes
 // the solid's world position); everything here works in that local frame.
+//
+// A hit reports its triangle as collision::user_id: (j * (width - 1) + i) * 2 + t for
+// cell (i, j)'s t-th triangle. The grid carries no bits of its own.
 
 template <typename T>
 class HopHeightfieldTraceable : public hop::traceable<T> {
@@ -61,7 +64,8 @@ public:
 	void trace_segment(hop::collision<T> & result,
 	                   const hop::vec3<T> & position,
 	                   const hop::mat3<T> & orientation,
-	                   const hop::segment<T> & seg) override {
+	                   const hop::segment<T> & seg,
+	                   const hop::trace_query & query) override {
 		// Transform the ray into grid-local space (the grid never moves). For a
 		// rotated grid that's a rotate by Rᵀ about `position`, with the hit mapped
 		// back by R; the common identity case is just the translate, with no matrix
@@ -86,9 +90,12 @@ public:
 			hop::vec3<T> a, b, c, n, point, normal;
 			for (int t = 0; t < 2; ++t) {
 				cell_triangle(i, j, t, a, b, c, n);
+				if (hoptri::culls_ray(query, n, local.direction))
+					continue;
 				T th = hoptri::ray_triangle(local, a, b, c, n, point, normal);
-				if (th < result.time) {
+				if (th < result.time && query.accepts(triangle_id(i, j, t))) {
 					result.time = th;
+					result.user_id = triangle_id(i, j, t);
 					if (rotated) {
 						hop::mul(result.point, orientation, point);
 						hop::add(result.point, position);
@@ -109,12 +116,12 @@ public:
 	                 hop::solid<T> * s,
 	                 const hop::vec3<T> & position,
 	                 const hop::mat3<T> & orientation,
-	                 const hop::segment<T> & seg, T margin) override {
+	                 const hop::segment<T> & seg, T margin, const hop::trace_query & query) override {
 		static const hop::mat3<T> identity;
 		if (orientation != identity || hoptri::turned_mover(s)) {
 			// Rotated grid: the shared driver handles the frame transform + mover
 			// spine reduction; we supply only the cell broadphase over the local AABB.
-			hoptri::trace_solid_rotated(result, s, position, orientation, seg, margin, seam_tol_,
+			hoptri::trace_solid_rotated(result, s, position, orientation, seg, margin, seam_tol_, query,
 			    [&](const hop::aa_box<T> & q, auto && visit) {
 				    int i0, i1, j0, j1;
 				    if (!cell_range(q, i0, i1, j0, j1))
@@ -124,7 +131,7 @@ public:
 						    hop::vec3<T> a, b, c, n;
 						    for (int k = 0; k < 2; ++k) {
 							    cell_triangle(i, j, k, a, b, c, n);
-							    visit(a, b, c, n);
+							    visit(a, b, c, n, triangle_id(i, j, k));
 						    }
 					    }
 			    });
@@ -160,14 +167,18 @@ public:
 				hop::vec3<T> a, b, c, n;
 				for (int t = 0; t < 2; ++t) {
 					cell_triangle(i, j, t, a, b, c, n);
-					for (const auto & sh_ptr : s->get_shapes()) {
-						if (is_static)
-							hoptri::recover_shape_vs_triangle(sh_ptr.get(), local_origin, seg, margin,
-							    seam_tol_, a, b, c, n, result, found, best_depth);
-						else
-							hoptri::sweep_shape_vs_triangle(sh_ptr.get(), local_origin, seg, margin,
-							    seam_tol_, a, b, c, n, result);
-					}
+					if (hoptri::culls_solid(query, n, a, local_origin))
+						continue;
+					hoptri::query_triangle(query, triangle_id(i, j, t), result, found, best_depth, [&] {
+						for (const auto & sh_ptr : s->get_shapes()) {
+							if (is_static)
+								hoptri::recover_shape_vs_triangle(sh_ptr.get(), local_origin, seg, margin,
+								    seam_tol_, a, b, c, n, result, found, best_depth);
+							else
+								hoptri::sweep_shape_vs_triangle(sh_ptr.get(), local_origin, seg, margin,
+								    seam_tol_, a, b, c, n, result);
+						}
+					});
 				}
 			}
 		}
@@ -191,6 +202,10 @@ private:
 	}
 
 	T height_at(int i, int j) const { return heights_[j * width_ + i]; }
+
+	uintptr_t triangle_id(int i, int j, int t) const {
+		return static_cast<uintptr_t>((j * (width_ - 1) + i) * 2 + t);
+	}
 
 	// Local-space position of grid point (i, j).
 	hop::vec3<T> point_at(int i, int j) const {

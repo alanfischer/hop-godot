@@ -1500,7 +1500,7 @@ bool HopPhysicsServer::_body_test_motion(const RID &p_body, const Transform3D &p
 		probe.set_start_end(to_hop(test_pos), to_hop(test_pos));
 
 		hop::collision<hop_scalar> overlap;
-		space->simulator->trace_solid(overlap, body->hop_solid.get(), probe, body->collision_mask);
+		space->simulator->trace_solid(overlap, body->hop_solid.get(), probe, mask_query(body->collision_mask));
 
 		// time >= 1 means no static overlap at this position.
 		if (to_godot_float(overlap.time) > 0.0f) {
@@ -1586,7 +1586,7 @@ bool HopPhysicsServer::_body_test_motion(const RID &p_body, const Transform3D &p
 		hop::segment<hop_scalar> rest;
 		rest.set_start_end(to_hop(p_from.origin), to_hop(p_from.origin + down * rest_len));
 		hop::collision<hop_scalar> touch;
-		space->simulator->trace_solid(touch, body->hop_solid.get(), rest, body->collision_mask);
+		space->simulator->trace_solid(touch, body->hop_solid.get(), rest, mask_query(body->collision_mask));
 		const float gap = std::min(to_godot_float(touch.time), 1.0f) * rest_len;
 		if (gap < touch_eps) {
 			const Vector3 tn = to_godot(touch.normal);
@@ -1628,7 +1628,7 @@ bool HopPhysicsServer::_body_test_motion(const RID &p_body, const Transform3D &p
 	// A zero-motion cast from a start the recovery probe already found clear is that
 	// same probe again (rest_info-style callers, such as a per-tick contact probe).
 	if (!(start_clear && recover == Vector3() && motion_len <= 1e-6f))
-		space->simulator->trace_solid(result, body->hop_solid.get(), seg, body->collision_mask, crisp_normals);
+		space->simulator->trace_solid(result, body->hop_solid.get(), seg, mask_query(body->collision_mask), crisp_normals);
 
 	// --- (2b) Ground probe: detect the floor the body is resting on, independent
 	// of the motion direction.  The motion-aligned cast above only sees the floor
@@ -1671,7 +1671,7 @@ bool HopPhysicsServer::_body_test_motion(const RID &p_body, const Transform3D &p
 			hop::segment<hop_scalar> gseg;
 			gseg.set_start_end(to_hop(gfrom), to_hop(gfrom + down * probe_dist));
 			hop::collision<hop_scalar> gres;
-			space->simulator->trace_solid(gres, body->hop_solid.get(), gseg, body->collision_mask, crisp_normals);
+			space->simulator->trace_solid(gres, body->hop_solid.get(), gseg, mask_query(body->collision_mask), crisp_normals);
 			if (to_godot_float(gres.time) < 1.0f) {
 				ground_hit = true;
 				ground_point = to_godot(gres.point);
@@ -1729,7 +1729,7 @@ bool HopPhysicsServer::_body_test_motion(const RID &p_body, const Transform3D &p
 			at_rest.set_start_end(to_hop(origin), to_hop(origin));
 			hop::collision<hop_scalar> stuck;
 			space->simulator->trace_solid(stuck, body->hop_solid.get(), at_rest,
-			                              body->collision_mask, crisp_normals);
+			                              mask_query(body->collision_mask), crisp_normals);
 			const Vector3 rn = to_godot(stuck.normal);
 			const float rd = to_godot_float(stuck.depth);
 			if (rn == Vector3() || rd <= 0.0f) break;  // no way out to follow
@@ -1740,7 +1740,7 @@ bool HopPhysicsServer::_body_test_motion(const RID &p_body, const Transform3D &p
 			hop::segment<hop_scalar> seg2;
 			seg2.set_start_end(to_hop(origin), to_hop(origin + probe_motion));
 			space->simulator->trace_solid(retry, body->hop_solid.get(), seg2,
-			                              body->collision_mask, crisp_normals);
+			                              mask_query(body->collision_mask), crisp_normals);
 		}
 
 		float retry_time = std::min(to_godot_float(retry.time), 1.0f);

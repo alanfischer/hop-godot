@@ -407,6 +407,50 @@ inline void sweep_shape_vs_triangle(hop::shape<T> * sh, const hop::vec3<T> & loc
 	}
 }
 
+// --- trace queries ---
+
+// A face the query culls, met from behind: a ray running along its normal, or a solid
+// whose origin starts behind its plane. Meshes are two-sided; only a query narrows them.
+template <typename T>
+inline bool culls_ray(const hop::trace_query & query, const hop::vec3<T> & face_n, const hop::vec3<T> & dir) {
+	return query.cull_back_faces && hop::dot(face_n, dir) > T {};
+}
+
+template <typename T>
+inline bool culls_solid(const hop::trace_query & query, const hop::vec3<T> & face_n, const hop::vec3<T> & a,
+                        const hop::vec3<T> & origin) {
+	if (!query.cull_back_faces)
+		return false;
+	hop::vec3<T> rel;
+	hop::sub(rel, origin, a);
+	return hop::dot(face_n, rel) < T {};
+}
+
+// Runs one triangle's own test, which updates `result` (and `found`/`best_depth`) in place
+// when the triangle takes the hit. A taken hit is tagged with `id`; one the query's veto
+// rejects is undone, so the search goes on as if the triangle were absent. The veto is
+// asked only about a triangle that took the hit.
+template <typename T, typename Test>
+inline void query_triangle(const hop::trace_query & query, uintptr_t id, hop::collision<T> & result,
+                           bool & found, T & best_depth, Test && test) {
+	const hop::collision<T> before = result;
+	const bool found_before = found;
+	const T best_before = best_depth;
+	test();
+	const bool taken = found != found_before || best_depth != best_before || result.time != before.time ||
+	                   result.depth != before.depth || result.point != before.point ||
+	                   result.normal != before.normal;
+	if (!taken)
+		return;
+	if (!query.accepts(id)) {
+		result = before;
+		found = found_before;
+		best_depth = best_before;
+		return;
+	}
+	result.user_id = id;
+}
+
 // --- static-rotation support: rotated traceable frame ---
 //
 // When a trimesh/heightfield target carries a non-identity world rotation, the
@@ -629,12 +673,14 @@ inline void spine_aabb(hop::aa_box<T> & box, const hop::vec3<T> & p1,
 // frame, dispatch per candidate triangle, then map the contact back to world by
 // R. The only per-traceable difference — how candidate triangles are found — is
 // the `enumerate` callback: it receives the local query AABB and a visitor
-// `visit(a, b, c, face_n)` to call for each candidate triangle (already in local
-// space). Results are written into `result` in WORLD space.
+// `visit(a, b, c, face_n, id)` to call for each candidate triangle the query's bits
+// meet (already in local space; `id` is the triangle's user_id). Facing and the veto
+// are applied here. Results are written into `result` in WORLD space.
 template <typename T, typename Enumerate>
 inline void trace_solid_rotated(hop::collision<T> & result, hop::solid<T> * s,
                                 const hop::vec3<T> & position, const hop::mat3<T> & orientation,
-                                const hop::segment<T> & seg, T margin, T seam_tol, Enumerate && enumerate) {
+                                const hop::segment<T> & seg, T margin, T seam_tol, const hop::trace_query & query,
+                                Enumerate && enumerate) {
 	hop::mat3<T> Rt;
 	hop::transpose(Rt, orientation);
 	hop::segment<T> local_seg;
@@ -671,9 +717,13 @@ inline void trace_solid_rotated(hop::collision<T> & result, hop::solid<T> * s,
 			}
 
 			enumerate(q, [&](const hop::vec3<T> & a, const hop::vec3<T> & b,
-			                 const hop::vec3<T> & c, const hop::vec3<T> & face_n) {
-				capsule_local_vs_triangle(p1, p2, radius, local_seg, is_static, margin,
-				    a, b, c, face_n, local, found, best_depth);
+			                 const hop::vec3<T> & c, const hop::vec3<T> & face_n, uintptr_t id) {
+				if (culls_solid(query, face_n, a, local_seg.origin))
+					return;
+				query_triangle(query, id, local, found, best_depth, [&] {
+					capsule_local_vs_triangle(p1, p2, radius, local_seg, is_static, margin,
+					    a, b, c, face_n, local, found, best_depth);
+				});
 			});
 			continue;
 		}
@@ -722,9 +772,13 @@ inline void trace_solid_rotated(hop::collision<T> & result, hop::solid<T> * s,
 		}
 
 		enumerate(q, [&](const hop::vec3<T> & a, const hop::vec3<T> & b,
-		                 const hop::vec3<T> & c, const hop::vec3<T> & face_n) {
-			obb_local_vs_triangle(center_l, q0, q1, q2, half, local_seg, is_static, margin,
-			    seam_tol, a, b, c, face_n, local, found, best_depth);
+		                 const hop::vec3<T> & c, const hop::vec3<T> & face_n, uintptr_t id) {
+			if (culls_solid(query, face_n, a, local_seg.origin))
+				return;
+			query_triangle(query, id, local, found, best_depth, [&] {
+				obb_local_vs_triangle(center_l, q0, q1, q2, half, local_seg, is_static, margin,
+				    seam_tol, a, b, c, face_n, local, found, best_depth);
+			});
 		});
 	}
 
@@ -739,6 +793,7 @@ inline void trace_solid_rotated(hop::collision<T> & result, hop::solid<T> * s,
 		hop::vec3<T> wi;
 		hop::mul(wi, orientation, local.impact);
 		hop::add(result.impact, wi, position);
+		result.user_id = local.user_id;
 	}
 }
 

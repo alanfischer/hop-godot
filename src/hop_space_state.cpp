@@ -81,6 +81,20 @@ static int collect_overlapping_areas(HopSpaceData *space, const hop::aa_box<hop_
 	return count;
 }
 
+// Godot reports a face only for a ConcavePolygonShape3D hit: the trimesh's triangle,
+// which it names as user_id. A body holding any other shape can't say which was hit, and
+// a BSP hull carrier traces its tree, not its trimesh.
+static int32_t face_index_of(HopPhysicsServer *p_server, hop::solid<hop_scalar> *p_hit,
+                             const hop::collision<hop_scalar> &p_col) {
+	HopBodyData *body = static_cast<HopBodyData *>(p_hit->get_user_data());
+	if (!p_server || !body || body->shapes.empty() || body->bsp_checked == 2) return -1;
+	for (const auto &entry : body->shapes) {
+		HopShapeData *sd = p_server->shape_owner.get_or_null(entry.shape_rid);
+		if (!sd || sd->type != PhysicsServer3D::SHAPE_CONCAVE_POLYGON) return -1;
+	}
+	return static_cast<int32_t>(p_col.user_id);
+}
+
 bool HopDirectSpaceState::_intersect_ray(const Vector3 &p_from, const Vector3 &p_to, uint32_t p_collision_mask, bool p_collide_with_bodies, bool p_collide_with_areas, bool p_hit_from_inside, bool p_hit_back_faces, bool p_pick_ray, PhysicsServer3DExtensionRayResult *p_result) {
 	if (!space || (!p_collide_with_bodies && !p_collide_with_areas)) return false;
 
@@ -95,6 +109,9 @@ bool HopDirectSpaceState::_intersect_ray(const Vector3 &p_from, const Vector3 &p
 
 	hop::collision<hop_scalar> result;
 	result.reset();
+
+	hop::trace_query query = mask_query(p_collision_mask);
+	query.cull_back_faces = !p_hit_back_faces;
 
 	if (p_collide_with_bodies) {
 		auto &candidates = space->size_for_bodies(space->query_body_buffer);
@@ -113,7 +130,7 @@ bool HopDirectSpaceState::_intersect_ray(const Vector3 &p_from, const Vector3 &p
 			// `time` left started_inside set from whichever earlier solid the segment
 			// began inside, so a later body's contact at t == 0 read as that caller's.
 			hop::collision<hop_scalar> col;
-			space->simulator->test_segment(col, seg, s);
+			space->simulator->test_segment(col, seg, s, query);
 			// A ray starting inside this solid only counts when hit_from_inside is set. Skip the
 			// SOLID, not the query: merged in, its t<=0 wins as the nearest hit, and the tail guard
 			// below then throws the whole ray away — losing a legitimate farther hit. That is what
@@ -149,7 +166,7 @@ bool HopDirectSpaceState::_intersect_ray(const Vector3 &p_from, const Vector3 &p
 			if (is_body_excluded_from_query(area->self_rid)) continue;
 
 			hop::collision<hop_scalar> col;
-			space->simulator->test_segment(col, seg, cand[i]);
+			space->simulator->test_segment(col, seg, cand[i], query);
 			float t = to_godot_float(col.time);
 			if (t >= to_godot_float(result.time)) continue;
 			// A ray starting inside an area only counts when hit_from_inside is set;
@@ -186,6 +203,7 @@ bool HopDirectSpaceState::_intersect_ray(const Vector3 &p_from, const Vector3 &p
 		// decals — which gate on `ray.result.collider is StaticBody3D` — never placed.
 		hop::solid<hop_scalar> *hit = result.collider ? result.collider : result.collidee;
 		if (hit) {
+			p_result->face_index = face_index_of(server, hit, result);
 			HopBodyData *hit_body = static_cast<HopBodyData *>(hit->get_user_data());
 			if (hit_body) {
 				p_result->rid = hit_body->self_rid;
@@ -231,7 +249,7 @@ int32_t HopDirectSpaceState::_intersect_point(const Vector3 &p_position, uint32_
 			hop::collision<hop_scalar> col;   // fresh per body: its member initialisers are
 			                                  // exactly reset(), and a reused one keeps
 			                                  // started_inside from the previous solid
-			space->simulator->trace_segment(col, seg, s->get_collision_scope());
+			space->simulator->trace_segment(col, seg, mask_query(s->get_collision_scope()));
 			// Asks the question directly rather than reading it out of a fraction. Not a
 			// behaviour change: a zero-length segment cannot cross anything, so `time < 1`
 			// already meant exactly "inside" here. It says what it means instead.
@@ -288,7 +306,7 @@ int32_t HopDirectSpaceState::_intersect_shape(const RID &p_shape_rid, const Tran
 		seg.set_start_end(to_hop(p_transform.origin), to_hop(p_transform.origin + dir));
 
 		hop::collision<hop_scalar> result;
-		space->simulator->trace_segment(result, seg, p_collision_mask);
+		space->simulator->trace_segment(result, seg, mask_query(p_collision_mask));
 
 		if (to_godot_float(result.time) >= 1.0f) return 0;
 
@@ -337,7 +355,7 @@ int32_t HopDirectSpaceState::_intersect_shape(const RID &p_shape_rid, const Tran
 			seg.set_start_end(pos, pos);
 
 			hop::collision<hop_scalar> result;
-			space->simulator->trace_solid(result, temp_solid.get(), seg, p_collision_mask);
+			space->simulator->trace_solid(result, temp_solid.get(), seg, mask_query(p_collision_mask));
 
 			space->simulator->remove_solid(temp_solid);
 
@@ -433,7 +451,7 @@ bool HopDirectSpaceState::_cast_motion(const RID &p_shape_rid, const Transform3D
 
 			// Per candidate, not hoisted and part-reset -- see the ray loop above.
 			hop::collision<hop_scalar> col;
-			space->simulator->test_segment(col, seg, s);
+			space->simulator->test_segment(col, seg, s, mask_query(p_collision_mask));
 			hop::merge_collision(result, col, sim_config.epsilon, sim_config.average_normals);
 		}
 
@@ -474,7 +492,7 @@ bool HopDirectSpaceState::_cast_motion(const RID &p_shape_rid, const Transform3D
 
 	if (p_collide_with_bodies) {
 		space->simulator->add_solid(temp_solid);
-		space->simulator->trace_solid(result, temp_solid.get(), seg, p_collision_mask);
+		space->simulator->trace_solid(result, temp_solid.get(), seg, mask_query(p_collision_mask));
 		space->simulator->remove_solid(temp_solid);
 	}
 

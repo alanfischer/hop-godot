@@ -7,9 +7,17 @@
 #include <hop/fixed16.h>
 #include <hop/fixed32.h>
 #include <hop/math/vec3.h>
+#include <hop/trace_query.h>
 #include <type_traits>
 
 using namespace godot;
+
+// A trace query for a Godot collision mask.
+inline hop::trace_query mask_query(uint32_t p_mask) {
+	hop::trace_query q;
+	q.collide_with_bits = static_cast<int>(p_mask);
+	return q;
+}
 
 // Resolve the engine Object pointer for an instance id, for use in physics
 // result structs (RayResult/ShapeResult/MotionCollision `.collider`).

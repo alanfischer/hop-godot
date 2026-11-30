@@ -36,7 +36,7 @@ static double stop_height(HopBspTraceable<T> &t, std::shared_ptr<hop::solid<T>> 
 	hop::segment<T> seg;
 	seg.set_start_dir(vec(0, 2, 0), vec(0, -4, 0));
 	c.reset();
-	t.trace_solid(c, s.get(), V {}, floor_rot, seg, T {});
+	t.trace_solid(c, s.get(), V {}, floor_rot, seg, T {}, hop::default_trace_query);
 	assert(c.time < (T)1 && "it reaches the floor");
 	return 2.0 - 4.0 * (double)c.time;
 }
@@ -50,7 +50,7 @@ static hop::collision<T> sweep(HopBspTraceable<T> &t, std::shared_ptr<hop::solid
 	hop::collision<T> c;
 	hop::segment<T> seg;
 	seg.set_start_dir(from, motion);
-	t.trace_solid(c, s.get(), at, rot, seg, margin);
+	t.trace_solid(c, s.get(), at, rot, seg, margin, hop::default_trace_query);
 	return c;
 }
 
@@ -60,7 +60,7 @@ static hop::collision<T> ray(HopBspTraceable<T> &t, V from, V dir, V at = V {},
 	hop::collision<T> c;
 	hop::segment<T> seg;
 	seg.set_start_dir(from, dir);
-	t.trace_segment(c, at, rot, seg);
+	t.trace_segment(c, at, rot, seg, hop::default_trace_query);
 	return c;
 }
 
@@ -863,7 +863,7 @@ static void test_float_instantiation() {
 	d.set(0.0f, -4.0f, 0.0f);
 	seg.set_start_dir(o, d);
 	hop::vec3<float> zero;
-	t.trace_segment(c, zero, hop::mat3<float>(), seg);
+	t.trace_segment(c, zero, hop::mat3<float>(), seg, hop::default_trace_query);
 	assert(std::fabs(c.time - 0.5f) < 0.01f);
 	assert(std::fabs(c.normal.y - 1.0f) < 1e-3f);
 
@@ -875,7 +875,7 @@ static void test_float_instantiation() {
 	hop::collision<float> c2;
 	o.set(0.0f, 3.0f, 0.0f);
 	seg.set_start_dir(o, d);
-	t.trace_solid(c2, s.get(), zero, hop::mat3<float>(), seg, 0.0f);
+	t.trace_solid(c2, s.get(), zero, hop::mat3<float>(), seg, 0.0f, hop::default_trace_query);
 	assert(std::fabs(c2.point.y - 0.9f) < 0.02f);
 	printf("  float_instantiation ok\n");
 }
@@ -1247,7 +1247,7 @@ static void test_rotated_box_stops_at_its_rotated_reach() {
 	hop::segment<T> seg;
 	seg.set_start_dir(vec(0, 0.9, 0), vec(0, -1.2, 0));
 	c.reset();
-	t->trace_solid(c, box.get(), V {}, hop::mat3<T>(), seg, T {});
+	t->trace_solid(c, box.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
 	assert(c.time < (T)1);
 
 	const double stop_y = 0.9 - 1.2 * (double)c.time;
@@ -1271,8 +1271,8 @@ static void test_unrotated_box_is_unchanged_by_the_oriented_path() {
 	hop::collision<T> a, b;
 	hop::segment<T> seg;
 	seg.set_start_dir(vec(0, 0.4, 0), vec(0, -0.5, 0));
-	a.reset(); t->trace_solid(a, spun.get(), V {}, hop::mat3<T>(), seg, T {});
-	b.reset(); t->trace_solid(b, plain.get(), V {}, hop::mat3<T>(), seg, T {});
+	a.reset(); t->trace_solid(a, spun.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
+	b.reset(); t->trace_solid(b, plain.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
 	assert(a.time == b.time && "identity orientation must be bit-identical");
 	assert(a.impact.y == b.impact.y && a.normal.y == b.normal.y);
 	printf("  unrotated_box_is_unchanged_by_the_oriented_path ok\n");
@@ -1290,7 +1290,7 @@ static void test_rotated_box_reach_is_symmetric_about_the_turn() {
 		hop::segment<T> seg;
 		seg.set_start_dir(vec(0, 0.9, 0), vec(0, -1.2, 0));
 		c.reset();
-		t->trace_solid(c, box.get(), V {}, hop::mat3<T>(), seg, T {});
+		t->trace_solid(c, box.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
 		stops[k] = 0.9 - 1.2 * (double)c.time;
 	}
 	assert(std::fabs(stops[0] - stops[1]) < 1e-6 && "turn direction must not change reach");
@@ -1453,7 +1453,7 @@ static void test_a_rod_reaches_the_same_whichever_axis_its_spine_runs_along() {
 		hop::segment<T> seg;
 		seg.set_start_dir(vec(0, 0.6, 0), vec(0, -0.8, 0));
 		c.reset();
-		t->trace_solid(c, rod.get(), V {}, hop::mat3<T>(), seg, T {});
+		t->trace_solid(c, rod.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
 		assert(c.time < (T)1 && "a tilted rod must reach the floor");
 		stops[axis] = 0.6 - 0.8 * (double)c.time;
 		assert(std::fabs(stops[axis] - expect) < 0.004 &&
@@ -1540,7 +1540,7 @@ static void test_a_capsule_stops_at_its_own_reach() {
 	hop::segment<T> seg;
 	seg.set_start_dir(vec(0, 0.6, 0), vec(0, -0.8, 0));
 	c.reset();
-	t->trace_solid(c, rod.get(), V {}, hop::mat3<T>(), seg, T {});
+	t->trace_solid(c, rod.get(), V {}, hop::mat3<T>(), seg, T {}, hop::default_trace_query);
 	assert(c.time < (T)1);
 	const double stop_y = 0.6 - 0.8 * (double)c.time;
 	assert(std::fabs(stop_y - 0.01) < 0.005 && "a level capsule stops on its radius");

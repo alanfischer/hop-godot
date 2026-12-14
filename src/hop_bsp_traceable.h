@@ -132,19 +132,7 @@ public:
 		if (model_index < 0 || model_index >= view_.model_count) { map_.reset(); return false; }
 		model_ = &view_.models[model_index];
 
-		for (int i = 0; i < 4; ++i) {
-			hulls_[i].planes = view_.planes;
-			hulls_[i].leafs = view_.leafs;
-			hulls_[i].leaf_count = view_.leaf_count;
-			hulls_[i].root = model_->headnode[i];
-			if (i == 0) {
-				hulls_[i].nodes = view_.nodes;
-				hulls_[i].node_count = view_.node_count;
-			} else {
-				hulls_[i].clipnodes = view_.clipnodes;
-				hulls_[i].node_count = view_.clipnode_count;
-			}
-		}
+		for (int i = 0; i < 4; ++i) hulls_[i] = hopbsp::hull_from_view(view_, model_index, i);
 
 		// Godot-space bound from the model's GoldSrc box, grown by the largest hull
 		// so a mover reduced to a point is still inside the bound where it matters.

@@ -140,10 +140,12 @@ inline std::vector<uint8_t> make_box_map(const double mins[3], const double maxs
 // Two brushes unioned into one model, with brush B pointing its "outside" children at A, and
 // the hull 1..3 expansion of both written once. Shared by the fixtures below the way
 // make_floor_map shares make_box_map.
+// `b_oblique` tilts B's sides off-axis (see add_box_planes).
 inline std::vector<uint8_t> make_two_brush_map(const double amins[3], const double amaxs[3],
                                                const double bmins[3], const double bmaxs[3],
                                                const double model_mins[3],
-                                               const double model_maxs[3]) {
+                                               const double model_maxs[3],
+                                               bool b_oblique = false) {
 	BlobBuilder b;
 	BSPModel m {};
 	for (int i = 0; i < 3; ++i) {
@@ -153,7 +155,7 @@ inline std::vector<uint8_t> make_two_brush_map(const double amins[3], const doub
 
 	// A first, so B can point its "outside" children at it.
 	const int a0 = add_box_brush(b, amins, amaxs, /*as_nodes=*/true);
-	m.headnode[0] = add_box_brush(b, bmins, bmaxs, /*as_nodes=*/true, CONTENTS_SOLID, a0);
+	m.headnode[0] = add_box_brush(b, bmins, bmaxs, /*as_nodes=*/true, CONTENTS_SOLID, a0, b_oblique);
 
 	for (int h = 1; h < 4; ++h) {
 		double eamins[3], eamaxs[3], ebmins[3], ebmaxs[3];
@@ -164,7 +166,7 @@ inline std::vector<uint8_t> make_two_brush_map(const double amins[3], const doub
 			ebmaxs[i] = bmaxs[i] - hopbsp::HULL_SIZES[h].mins[i];
 		}
 		const int ea = add_box_brush(b, eamins, eamaxs, /*as_nodes=*/false);
-		m.headnode[h] = add_box_brush(b, ebmins, ebmaxs, /*as_nodes=*/false, CONTENTS_SOLID, ea);
+		m.headnode[h] = add_box_brush(b, ebmins, ebmaxs, /*as_nodes=*/false, CONTENTS_SOLID, ea, b_oblique);
 	}
 	b.models.push_back(m);
 	return b.build();
@@ -233,15 +235,7 @@ inline hopbsp::hull<double> fixture_hull0(const std::vector<uint8_t> &blob,
 	bool ok = keep->load(blob.data(), blob.size());
 	assert(ok && "blob failed to parse");
 	(void)ok;
-	const auto &view = keep->view;
-	hopbsp::hull<double> h {};
-	h.planes = view.planes;
-	h.leafs = view.leafs;
-	h.leaf_count = view.leaf_count;
-	h.nodes = view.nodes;
-	h.node_count = view.node_count;
-	h.root = view.models[0].headnode[0];
-	return h;
+	return hopbsp::hull_from_view(keep->view, 0, 0);
 }
 
 inline std::shared_ptr<hop::solid<T>> make_box_solid(T hx, T hy, T hz) {

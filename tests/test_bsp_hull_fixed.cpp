@@ -28,9 +28,8 @@ using namespace hop_bsp;
 using F = hop::fixed16;
 using FM = hopbsp::hull_math<F>;
 
-static F fx(double x) { return F::from_raw(hopbsp::round_raw(x, 16)); }
 static double dbl(F x) { return x.raw / 65536.0; }
-static double grid(double x) { return dbl(fx(x)); }
+static double grid(double x) { return dbl(FM::lit(x)); }
 
 static uint32_t rng = 2024;
 static uint32_t next() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; }
@@ -38,29 +37,12 @@ static double uniform(double lo, double hi) { return grid(lo + (hi - lo) * (next
 
 // A map with every kind of plane the walk treats differently: an axial floor, and a pillar
 // standing on it whose sides are tilted off-axis and therefore take the dot-product path.
-// Hull 0 as nodes and leafs; hull 1 as clipnodes, expanded the way the compiler would.
+// Hull 0 as nodes and leafs; hulls 1..3 as clipnodes, expanded the way the compiler would.
 static std::vector<uint8_t> make_pillar_map() {
 	const double fmins[3] = { -512, -512, -64 }, fmaxs[3] = { 512, 512, 0 };
 	const double pmins[3] = { -40, -24, 0 }, pmaxs[3] = { 40, 24, 200 };
-	BlobBuilder b;
-	BSPModel m {};
-	for (int i = 0; i < 3; ++i) { m.mins[i] = (float)fmins[i]; m.maxs[i] = (float)fmaxs[i]; }
-	m.maxs[2] = (float)pmaxs[2];
-	const int f0 = add_box_brush(b, fmins, fmaxs, /*as_nodes=*/true);
-	m.headnode[0] = add_box_brush(b, pmins, pmaxs, /*as_nodes=*/true, CONTENTS_SOLID, f0, /*oblique=*/true);
-	for (int h = 1; h < 4; ++h) {
-		double efmins[3], efmaxs[3], epmins[3], epmaxs[3];
-		for (int i = 0; i < 3; ++i) {
-			efmins[i] = fmins[i] - hopbsp::HULL_SIZES[h].maxs[i];
-			efmaxs[i] = fmaxs[i] - hopbsp::HULL_SIZES[h].mins[i];
-			epmins[i] = pmins[i] - hopbsp::HULL_SIZES[h].maxs[i];
-			epmaxs[i] = pmaxs[i] - hopbsp::HULL_SIZES[h].mins[i];
-		}
-		const int ef = add_box_brush(b, efmins, efmaxs, /*as_nodes=*/false);
-		m.headnode[h] = add_box_brush(b, epmins, epmaxs, /*as_nodes=*/false, CONTENTS_SOLID, ef, /*oblique=*/true);
-	}
-	b.models.push_back(m);
-	return b.build();
+	const double mmaxs[3] = { fmaxs[0], fmaxs[1], pmaxs[2] };
+	return make_two_brush_map(fmins, fmaxs, pmins, pmaxs, fmins, mmaxs, /*b_oblique=*/true);
 }
 
 // The same hull over the map's planes in both scalars.
@@ -79,15 +61,8 @@ static void load(both &m, const std::vector<uint8_t> &blob) {
 	const auto &v = m.keep->view;
 	for (int i = 0; i < v.plane_count; ++i) m.planes.push_back(hopbsp::to_fixed(v.planes[i]));
 	for (int i = 0; i < 4; ++i) {
-		hopbsp::hull<double> &d = m.d[i];
-		d.planes = v.planes;
-		d.leafs = v.leafs;
-		d.leaf_count = v.leaf_count;
-		d.root = v.models[0].headnode[i];
-		if (i == 0) d.nodes = v.nodes, d.node_count = v.node_count;
-		else d.clipnodes = v.clipnodes, d.node_count = v.clipnode_count;
+		const hopbsp::hull<double> &d = m.d[i] = hopbsp::hull_from_view(v, 0, i);
 		// The same trees, read through the aligned records: the blob's lumps are whole words.
-		assert(reinterpret_cast<uintptr_t>(d.planes) % 4 == 0);
 		hopbsp::hull<F> &f = m.f[i];
 		f.planes = m.planes.data();
 		f.nodes = reinterpret_cast<const hopbsp::aligned_node *>(d.nodes);
@@ -99,10 +74,11 @@ static void load(both &m, const std::vector<uint8_t> &blob) {
 	}
 }
 
-static void to_f(const double in[3], F out[3]) { for (int i = 0; i < 3; ++i) out[i] = fx(in[i]); }
+static void to_f(const double in[3], F out[3]) { for (int i = 0; i < 3; ++i) out[i] = FM::lit(in[i]); }
 
 // How far apart two answers are, as the worst of position, normal and fraction-over-length.
 struct tally {
+	const char *name;
 	int compared = 0, flips = 0;
 	double worst_pos = 0, worst_normal = 0;
 	void trace(const hopbsp::hull_trace<double> &d, const hopbsp::hull_trace<F> &f, double len) {
@@ -156,7 +132,8 @@ static void test_length_is_exact_past_the_q16_square() {
 static void test_fixed_traces_match_double() {
 	both m;
 	load(m, make_pillar_map());
-	tally sweeps, boxes, turned, stuck, off;
+	tally sweeps { "point" }, boxes { "box" }, turned { "turned box" }, stuck { "stuck band" },
+	      off { "off surface" };
 	int contents_flips = 0, push_flips = 0, leaf_flips = 0, inside_flips = 0, confirmed_more = 0;
 	double worst_depth = 0, worst_inside = 0, worst_support = 0;
 	const int N = 20000;
@@ -184,7 +161,7 @@ static void test_fixed_traces_match_double() {
 		const double c = grid(std::cos(yaw)), s = grid(std::sin(yaw));
 		const double ax[3][3] = { { c, -s, 0 }, { s, c, 0 }, { 0, 0, 1 } };
 		for (int i = 0; i < 3; ++i)
-			for (int j = 0; j < 3; ++j) bd.axis[i][j] = ax[i][j], bfx.axis[i][j] = fx(ax[i][j]);
+			for (int j = 0; j < 3; ++j) bd.axis[i][j] = ax[i][j], bfx.axis[i][j] = FM::lit(ax[i][j]);
 		bd.oriented = bfx.oriented = true;
 		for (int i = 0; i < 3; ++i) bd.hext[i] = half[i], bfx.hext[i] = halff[i];
 		hopbsp::set_axial(bd);
@@ -244,10 +221,9 @@ static void test_fixed_traces_match_double() {
 	}
 
 	tally *all[] = { &sweeps, &boxes, &turned, &stuck, &off };
-	const char *names[] = { "point", "box", "turned box", "stuck band", "off surface" };
-	for (int i = 0; i < 5; ++i)
-		printf("    %-12s %5d traces, %d flips, worst position %.4f, worst normal %.5f\n", names[i],
-		       all[i]->compared, all[i]->flips, all[i]->worst_pos, all[i]->worst_normal);
+	for (const tally *t : all)
+		printf("    %-12s %5d traces, %d flips, worst position %.4f, worst normal %.5f\n", t->name,
+		       t->compared, t->flips, t->worst_pos, t->worst_normal);
 	printf("    contents flips %d, push-out flips %d (worst depth %.4f), inside-distance flips %d"
 	       " (worst %.4f, %d more confirmed), leaf-plane flips %d, worst turned support %.5f\n",
 	       contents_flips, push_flips, worst_depth, inside_flips, worst_inside, confirmed_more,

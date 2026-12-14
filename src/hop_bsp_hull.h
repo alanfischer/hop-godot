@@ -1,9 +1,9 @@
 #pragma once
 
 #include <hop/fixed16.h>
-#include <hop/scalar_traits.h>
 #include <cmath>
 #include <cstdint>
+#include <type_traits>
 
 #include "hop_bsp_format.h"
 
@@ -188,7 +188,7 @@ template <> struct hull_math<double> {
 	static double length(const double v[3]) {
 		double len2 = 0;
 		for (int i = 0; i < 3; ++i) len2 += v[i] * v[i];
-		return len2 <= 0 ? 0.0 : std::sqrt(len2);
+		return std::sqrt(len2);
 	}
 	static constexpr double past(double) { return 0.0; }
 };
@@ -201,29 +201,15 @@ template <> struct hull_math<hop::fixed16> {
 	using leaf = aligned_leaf;
 	static constexpr S lit(double x) { return S::from_raw(round_raw(x, 16)); }
 	static constexpr S huge() { return S::from_raw(INT32_MAX); }
-	static S n(int32_t c) { return S::from_raw(static_cast<int32_t>((static_cast<int64_t>(c) + (1 << 13)) >> 14)); }
-	static S n(S c) { return c; }
-	static S dot(const plane &pl, const S p[3]) {
-		return q30(static_cast<int64_t>(pl.normal[0]) * p[0].raw + static_cast<int64_t>(pl.normal[1]) * p[1].raw +
-		           static_cast<int64_t>(pl.normal[2]) * p[2].raw);
+	// A Q2.30 normal component rounded to Q16.16. Its magnitude is at most 2^30, so adding
+	// the half step stays inside 32 bits.
+	static S n(int32_t c) { return S::from_raw((c + (1 << 13)) >> 14); }
+	static S dot(const plane &pl, const S p[3]) { return fused(pl.normal, p[0], p[1], p[2], false); }
+	template <typename N> static S support(const N n[3], const S half[3]) {
+		return fused(n, half[0], half[1], half[2], true);
 	}
-	static S support(const int32_t n[3], const S half[3]) {
-		return q30(static_cast<int64_t>(n[0] < 0 ? -n[0] : n[0]) * half[0].raw +
-		           static_cast<int64_t>(n[1] < 0 ? -n[1] : n[1]) * half[1].raw +
-		           static_cast<int64_t>(n[2] < 0 ? -n[2] : n[2]) * half[2].raw);
-	}
-	static S support(const S n[3], const S half[3]) {
-		return q16(static_cast<int64_t>(n[0].raw < 0 ? -n[0].raw : n[0].raw) * half[0].raw +
-		           static_cast<int64_t>(n[1].raw < 0 ? -n[1].raw : n[1].raw) * half[1].raw +
-		           static_cast<int64_t>(n[2].raw < 0 ? -n[2].raw : n[2].raw) * half[2].raw);
-	}
-	static S dot_col(const int32_t n[3], const S a[3][3], int j) {
-		return q30(static_cast<int64_t>(n[0]) * a[0][j].raw + static_cast<int64_t>(n[1]) * a[1][j].raw +
-		           static_cast<int64_t>(n[2]) * a[2][j].raw);
-	}
-	static S dot_col(const S n[3], const S a[3][3], int j) {
-		return q16(static_cast<int64_t>(n[0].raw) * a[0][j].raw + static_cast<int64_t>(n[1].raw) * a[1][j].raw +
-		           static_cast<int64_t>(n[2].raw) * a[2][j].raw);
+	template <typename N> static S dot_col(const N n[3], const S a[3][3], int j) {
+		return fused(n, a[0][j], a[1][j], a[2][j], false);
 	}
 	// Squared at 64 bits: a Q16.16 square overflows past 181 units.
 	static S length(const S v[3]) {
@@ -248,8 +234,17 @@ template <> struct hull_math<hop::fixed16> {
 	static S past(S l) { return S::from_raw((l.raw >> 16) + 3); }
 
 private:
-	static S q30(int64_t s) { return S::from_raw(static_cast<int32_t>(s >> 30)); }
-	static S q16(int64_t s) { return S::from_raw(static_cast<int32_t>(s >> 16)); }
+	// n.(x, y, z), or |n|.(x, y, z) with `absolute`, summed at 64 bits and rounded down
+	// once. n is a plane's Q2.30 normal, or a Q16.16 direction.
+	static int64_t raw(int32_t c) { return c; }
+	static int64_t raw(S c) { return c.raw; }
+	template <typename N> static S fused(const N n[3], S x, S y, S z, bool absolute) {
+		constexpr int shift = std::is_same_v<N, S> ? 16 : 30;
+		int64_t c[3] = { raw(n[0]), raw(n[1]), raw(n[2]) };
+		if (absolute)
+			for (int64_t &k : c) k = k < 0 ? -k : k;
+		return S::from_raw(static_cast<int32_t>((c[0] * x.raw + c[1] * y.raw + c[2] * z.raw) >> shift));
+	}
 };
 
 // Scalar parameters are read from the hull (or basis) a call is about, never deduced from
@@ -260,7 +255,7 @@ template <typename S> using same_t = typename same<S>::type;
 
 // One hull's tree. hull 0 descends `nodes` and reads contents out of `leafs`;
 // hulls 1..3 descend `clipnodes`, whose negative children ARE the contents.
-// Both are addressed through child(), so the trace is written once.
+// Both are addressed through child_in(), so the trace is written once.
 template <typename S>
 struct hull {
 	const typename hull_math<S>::plane *planes = nullptr;
@@ -273,18 +268,10 @@ struct hull {
 
 	bool valid() const { return planes != nullptr && (nodes != nullptr || clipnodes != nullptr); }
 
-	int planenum(int num) const {
-		return clipnodes ? planenum_in<true>(num) : planenum_in<false>(num);
-	}
-
-	// Child `side` of node `num`. >= 0 is another node; < 0 is a contents value.
-	int child(int num, int side) const {
-		return clipnodes ? child_in<true>(num, side) : child_in<false>(num, side);
-	}
-
-	// The same, with the tree's format (Clip: clipnodes, or else nodes and leafs) known in
-	// advance. The descents ask once per walk and then use these: asking at every node was
-	// a fourteenth of a trace on the GBA, where ARM code runs from ROM at ~5 cycles an
+	// Node `num`'s plane, and its child `side`: >= 0 is another node, < 0 a contents value.
+	// The tree's format (Clip: clipnodes, or else nodes and leafs) is a template argument:
+	// each walk asks once which it is and then descends with these. Asking at every node
+	// was a fourteenth of a trace on the GBA, where ARM code runs from ROM at ~5 cycles an
 	// instruction.
 	template <bool Clip> int planenum_in(int num) const {
 		if constexpr (Clip) return clipnodes[num].planenum;
@@ -302,6 +289,24 @@ struct hull {
 		}
 	}
 };
+
+// Hull `i` (0..3) of model `model` of a parsed BSP, in double, over the file's own records:
+// hull 0 is nodes and leafs, hulls 1..3 are clipnodes.
+inline hull<double> hull_from_view(const hop_bsp::BlobView &v, int model, int i) {
+	hull<double> h;
+	h.planes = v.planes;
+	h.leafs = v.leafs;
+	h.leaf_count = v.leaf_count;
+	h.root = v.models[model].headnode[i];
+	if (i == 0) {
+		h.nodes = v.nodes;
+		h.node_count = v.node_count;
+	} else {
+		h.clipnodes = v.clipnodes;
+		h.node_count = v.clipnode_count;
+	}
+	return h;
+}
 
 // Which contents values stop a trace, as a bitmask over -contents (SOLID = -2 →
 // bit 2). GoldSrc blocks on CONTENTS_SOLID alone; sky, water, slime and lava are
@@ -322,8 +327,8 @@ inline constexpr int CONTENTS_BITS = 0xFFFE;
 template <typename S>
 struct hull_trace {
 	S fraction = hull_math<S>::lit(1.0);
-	S endpos[3] = {};
-	S normal[3] = {};
+	S endpos[3];
+	S normal[3];
 	bool allsolid = true;  // every point along the trace was inside blocking contents
 	bool hit = false;      // fraction < 1 and `normal` is meaningful
 	// Where a segment that STARTED in blocking contents left them again — the
@@ -345,7 +350,13 @@ struct hull_trace {
 	// opposite convention to `normal`, which faces back against it. Deliberate: an
 	// impact normal is what you bounce off, an exit normal is what the surface looks
 	// like from the side you emerge on, which is what an exit decal or puff wants.
-	S exit_normal[3] = {};
+	S exit_normal[3];
+
+	// Zeroed a component at a time: as zero-initialisers GCC gathers them into a memset
+	// call, a fiftieth of a trace on the GBA.
+	hull_trace() {
+		for (int i = 0; i < 3; ++i) endpos[i] = normal[i] = exit_normal[i] = S{};
+	}
 };
 
 // Signed distance of `p` from a plane. Solid is the back side (d < 0).
@@ -399,15 +410,15 @@ inline int hull_point_contents(const hull<S> &h, int num, const same_t<S> p[3]) 
 //
 // Only a fallback for hull_push_out — the nearest face of a leaf is very often not a
 // way out of the SOLID, see there.
-template <typename S>
-inline bool hull_nearest_leaf_plane(const hull<S> &h, int num, const same_t<S> p[3],
-                                    int blocking, same_t<S> normal[3], same_t<S> &depth) {
+template <bool Clip, typename S>
+inline bool nearest_leaf_plane_in(const hull<S> &h, int num, const S p[3], int blocking,
+                                  S normal[3], S &depth) {
 	using M = hull_math<S>;
 	S best = M::huge();
 	S best_n[3] = { S{}, S{}, M::lit(1.0) };
 	while (num >= 0) {
 		if (num >= h.node_count) return false;
-		const typename M::plane &pl = h.planes[h.planenum(num)];
+		const typename M::plane &pl = h.planes[h.template planenum_in<Clip>(num)];
 		S d = plane_dist(pl, p);
 		// best_n is the way OUT through this plane: descending to the back means
 		// the plane bounds the cell from above, so out is +normal; to the front
@@ -415,12 +426,9 @@ inline bool hull_nearest_leaf_plane(const hull<S> &h, int num, const same_t<S> p
 		S mag = d < 0 ? -d : d;
 		if (mag < best) {
 			best = mag;
-			S s = d < 0 ? M::lit(1.0) : M::lit(-1.0);
-			best_n[0] = M::n(pl.normal[0]) * s;
-			best_n[1] = M::n(pl.normal[1]) * s;
-			best_n[2] = M::n(pl.normal[2]) * s;
+			for (int i = 0; i < 3; ++i) best_n[i] = d < 0 ? M::n(pl.normal[i]) : -M::n(pl.normal[i]);
 		}
-		num = h.child(num, d < 0 ? 1 : 0);
+		num = h.template child_in<Clip>(num, d < 0 ? 1 : 0);
 	}
 	if ((blocking & blocking_bit(num)) == 0) return false;
 	normal[0] = best_n[0];
@@ -428,6 +436,14 @@ inline bool hull_nearest_leaf_plane(const hull<S> &h, int num, const same_t<S> p
 	normal[2] = best_n[2];
 	depth = best;
 	return true;
+}
+
+// The walk above, reading the hull's tree in whichever format it has.
+template <typename S>
+inline bool hull_nearest_leaf_plane(const hull<S> &h, int num, const same_t<S> p[3],
+                                    int blocking, same_t<S> normal[3], same_t<S> &depth) {
+	return h.clipnodes ? nearest_leaf_plane_in<true>(h, num, p, blocking, normal, depth)
+	                   : nearest_leaf_plane_in<false>(h, num, p, blocking, normal, depth);
 }
 
 // The mover's own axes, in the hull's frame. A GoldSrc hull trace reduces the mover
@@ -602,7 +618,7 @@ inline S plane_offset(const typename hull_math<S>::plane &pl, const same_t<S> ha
 // Quake's SV_RecursiveHullCheck. Sweeps the point p1→p2 (GoldSrc space) through
 // the hull, splitting the segment at every plane crossing. Returns false once the
 // trace has been stopped.
-template <bool Clip, typename S>
+template <bool Clip, bool Boxed, typename S>
 inline bool recursive_hull_check_in(const hull<S> &h, int num, S p1f, S p2f,
                                     const S p1[3], const S p2[3], int blocking,
                                     hull_trace<S> &tr, const sweep_skin<S> &skin) {
@@ -618,11 +634,12 @@ inline bool recursive_hull_check_in(const hull<S> &h, int num, S p1f, S p2f,
 	const S t2 = plane_dist(pl, p2) - skin.bias;
 	// The plane, pushed out by the mover's box. `off` is 0 for a point walk, which
 	// is every trace against a sized hull (1..3): those trees are already expanded
-	// for their box by the compiler, so expanding again would double-count.
-	const S off = skin.boxed ? plane_offset(pl, skin.half, *skin.basis) : S{};
+	// for their box by the compiler, so expanding again would double-count. Boxed is
+	// skin.boxed, fixed for the walk.
+	const S off = Boxed ? plane_offset(pl, skin.half, *skin.basis) : S{};
 
-	if (t1 >= off && t2 >= off)   return recursive_hull_check_in<Clip>(h, h.template child_in<Clip>(num, 0), p1f, p2f, p1, p2, blocking, tr, skin);
-	if (t1 < -off && t2 < -off)   return recursive_hull_check_in<Clip>(h, h.template child_in<Clip>(num, 1), p1f, p2f, p1, p2, blocking, tr, skin);
+	if (t1 >= off && t2 >= off)   return recursive_hull_check_in<Clip, Boxed>(h, h.template child_in<Clip>(num, 0), p1f, p2f, p1, p2, blocking, tr, skin);
+	if (t1 < -off && t2 < -off)   return recursive_hull_check_in<Clip, Boxed>(h, h.template child_in<Clip>(num, 1), p1f, p2f, p1, p2, blocking, tr, skin);
 
 	// Split, keeping the crosspoint this far on the near side of the EXPANDED plane.
 	// Which child the mover starts in is read from the direction of travel rather
@@ -631,12 +648,19 @@ inline bool recursive_hull_check_in(const hull<S> &h, int num, S p1f, S p2f,
 	const S eps = M::lit(DIST_EPSILON) + skin.grow;
 	int side;
 	S frac;
+	//
+	// The crosspoint is never past p2: the walk only splits where p2 is inside the band, so
+	// the distance to the backed-off plane is less than the distance travelled. It can be
+	// behind p1, when p1 is already within the back-off -- every resting ground probe --
+	// and then it is p1 itself, without a divide.
 	if (t1 > t2) {          // travelling toward the back side
 		side = 0;
-		frac = (t1 - off - eps) / (t1 - t2);
+		const S ahead = t1 - off - eps;
+		frac = ahead < 0 ? S{} : ahead / (t1 - t2);
 	} else if (t1 < t2) {   // travelling toward the front side
 		side = 1;
-		frac = (t1 + off + eps) / (t1 - t2);
+		const S ahead = t1 + off + eps;
+		frac = ahead > 0 ? S{} : ahead / (t1 - t2);
 	} else {
 		// Exactly parallel and inside the band — a box sliding along a surface it
 		// rests on, the most ordinary pose there is. Walk the side it is on over the
@@ -646,14 +670,12 @@ inline bool recursive_hull_check_in(const hull<S> &h, int num, S p1f, S p2f,
 		side = (t1 >= 0) ? 0 : 1;
 		frac = M::lit(1.0);
 	}
-	if (frac < 0) frac = S{};
-	if (frac > 1) frac = M::lit(1.0);
 
 	S midf = p1f + (p2f - p1f) * frac;
 	S mid[3];
 	for (int i = 0; i < 3; ++i) mid[i] = p1[i] + frac * (p2[i] - p1[i]);
 
-	if (!recursive_hull_check_in<Clip>(h, h.template child_in<Clip>(num, side), p1f, midf, p1, mid, blocking, tr, skin))
+	if (!recursive_hull_check_in<Clip, Boxed>(h, h.template child_in<Clip>(num, side), p1f, midf, p1, mid, blocking, tr, skin))
 		return false;
 
 	if ((blocking & blocking_bit(
@@ -667,10 +689,9 @@ inline bool recursive_hull_check_in(const hull<S> &h, int num, S p1f, S p2f,
 			tr.exited = true;
 			tr.exit_fraction = midf;
 			// Out of the solid, so the opposite sign to the impact normal below.
-			const S s = (side == 0) ? M::lit(-1.0) : M::lit(1.0);
-			for (int i = 0; i < 3; ++i) tr.exit_normal[i] = M::n(pl.normal[i]) * s;
+			for (int i = 0; i < 3; ++i) tr.exit_normal[i] = side == 0 ? -M::n(pl.normal[i]) : M::n(pl.normal[i]);
 		}
-		return recursive_hull_check_in<Clip>(h, h.template child_in<Clip>(num, side ^ 1), midf, p2f, mid, p2, blocking, tr, skin);
+		return recursive_hull_check_in<Clip, Boxed>(h, h.template child_in<Clip>(num, side ^ 1), midf, p2f, mid, p2, blocking, tr, skin);
 	}
 
 	if (tr.allsolid) return false;  // never got out of the solid area
@@ -702,13 +723,16 @@ inline bool recursive_hull_check_in(const hull<S> &h, int num, S p1f, S p2f,
 	return false;
 }
 
-// The walk above, reading the hull's tree in whichever format it has.
+// The walk above, reading the hull's tree in whichever format it has, for a point or a box.
 template <typename S>
 inline bool recursive_hull_check(const hull<S> &h, int num, same_t<S> p1f, same_t<S> p2f,
                                  const same_t<S> p1[3], const same_t<S> p2[3], int blocking,
                                  hull_trace<S> &tr, const sweep_skin<S> &skin) {
-	return h.clipnodes ? recursive_hull_check_in<true>(h, num, p1f, p2f, p1, p2, blocking, tr, skin)
-	                   : recursive_hull_check_in<false>(h, num, p1f, p2f, p1, p2, blocking, tr, skin);
+	if (h.clipnodes)
+		return skin.boxed ? recursive_hull_check_in<true, true>(h, num, p1f, p2f, p1, p2, blocking, tr, skin)
+		                  : recursive_hull_check_in<true, false>(h, num, p1f, p2f, p1, p2, blocking, tr, skin);
+	return skin.boxed ? recursive_hull_check_in<false, true>(h, num, p1f, p2f, p1, p2, blocking, tr, skin)
+	                  : recursive_hull_check_in<false, false>(h, num, p1f, p2f, p1, p2, blocking, tr, skin);
 }
 
 // Full point sweep through one hull, GoldSrc space in and out.
@@ -789,18 +813,16 @@ inline hull_trace<S> hull_sweep_off_surface(const hull<S> &h, const same_t<S> st
                                                   const same_t<S> *half = nullptr,
                                                   const mover_basis<S> &basis = identity_basis<S>) {
 	using M = hull_math<S>;
-	hull_trace<S> miss;
-	miss.hit = false;
 	S dir[3];
 	for (int i = 0; i < 3; ++i) dir[i] = end[i] - start[i];
 	const S len = M::length(dir);
-	if (len <= 0) return miss;
+	if (len <= 0) return hull_trace<S>{};  // a miss
 	const S back = M::lit(DIST_EPSILON * 2.0);
 	S from[3];
 	for (int i = 0; i < 3; ++i) from[i] = start[i] - dir[i] / len * back;
 	hull_trace<S> nudged = half ? hull_sweep_box(h, from, end, blocking, half, S{}, basis)
-	                                  : hull_sweep(h, from, end, blocking, S{});
-	if (!nudged.hit) return miss;
+	                            : hull_sweep(h, from, end, blocking, S{});
+	if (!nudged.hit) return hull_trace<S>{};
 	nudged.fraction = (nudged.fraction * (len + back) - back) / len;
 	if (nudged.fraction < 0) nudged.fraction = S{};
 	return nudged;

@@ -27,6 +27,7 @@ endfunction()
 
 add_hop_godot_test(test_bsp_traceable)
 add_hop_godot_test(test_broadphase_capacity)
+add_hop_godot_test(test_bsp_hull_fixed)
 
 # Benchmarks are built but not registered with ctest — they report timings, they
 # do not pass or fail. Build explicitly: cmake --build <dir> --target bench_bsp_traceable

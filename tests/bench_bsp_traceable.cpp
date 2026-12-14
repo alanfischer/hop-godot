@@ -190,7 +190,7 @@ static void run_primitives(int decoys) {
 	bool ok = parse_blob(blob.data(), blob.size(), view);
 	assert(ok); (void)ok;
 
-	hopbsp::hull h;
+	hopbsp::hull<double> h;
 	h.planes = view.planes;
 	h.nodes = view.nodes;
 	h.leafs = view.leafs;

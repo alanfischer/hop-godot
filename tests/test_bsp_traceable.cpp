@@ -258,14 +258,14 @@ static void test_ray_from_inside_still_reports_a_farther_brush() {
 // Slab A is GoldSrc x 0..40, then a gap, then slab B at 120..160.
 static void test_walk_reports_where_it_leaves_solid() {
 	std::shared_ptr<hopbsp::map_data> keep;
-	hopbsp::hull h = fixture_hull0(make_two_slabs_map(), keep);
+	hopbsp::hull<double> h = fixture_hull0(make_two_slabs_map(), keep);
 	const double eps = 0.1;   // the walk backs the crosspoint off by DIST_EPSILON
 
 	// Out of slab A, across the gap, into slab B: BOTH crossings come back from the
 	// one walk — the exit from A and the impact on B. That pair is the whole feature.
 	{
 		const double from[3] = { 20, 0, 0 }, to[3] = { 140, 0, 0 };
-		hopbsp::hull_trace tr = hopbsp::hull_sweep(h, from, to, hopbsp::BLOCK_SOLID);
+		hopbsp::hull_trace<double> tr = hopbsp::hull_sweep(h, from, to, hopbsp::BLOCK_SOLID);
 		assert(tr.exited && "a segment starting in slab A must report leaving it");
 		// exit_point is not stored: the exit is the segment at exit_fraction.
 		const double ex = from[0] + tr.exit_fraction * (to[0] - from[0]);
@@ -281,7 +281,7 @@ static void test_walk_reports_where_it_leaves_solid() {
 	// Stopping in the gap: the exit stands on its own, with no impact behind it.
 	{
 		const double from[3] = { 20, 0, 0 }, to[3] = { 80, 0, 0 };
-		hopbsp::hull_trace tr = hopbsp::hull_sweep(h, from, to, hopbsp::BLOCK_SOLID);
+		hopbsp::hull_trace<double> tr = hopbsp::hull_sweep(h, from, to, hopbsp::BLOCK_SOLID);
 		assert(tr.exited);
 		assert(approx(from[0] + tr.exit_fraction * (to[0] - from[0]), 40.0, eps));
 		assert(!tr.hit && "nothing is crossed after it");
@@ -290,7 +290,7 @@ static void test_walk_reports_where_it_leaves_solid() {
 	// Travelling the other way, the normal flips with it.
 	{
 		const double from[3] = { 20, 0, 0 }, to[3] = { -60, 0, 0 };
-		hopbsp::hull_trace tr = hopbsp::hull_sweep(h, from, to, hopbsp::BLOCK_SOLID);
+		hopbsp::hull_trace<double> tr = hopbsp::hull_sweep(h, from, to, hopbsp::BLOCK_SOLID);
 		assert(tr.exited);
 		assert(approx(from[0] + tr.exit_fraction * (to[0] - from[0]), 0.0, eps)
 		       && "slab A's near face");
@@ -302,7 +302,7 @@ static void test_walk_reports_where_it_leaves_solid() {
 	// brush it entered mid-flight is what `hit` plus a second trace are for.
 	{
 		const double from[3] = { 80, 0, 0 }, to[3] = { 140, 0, 0 };
-		hopbsp::hull_trace tr = hopbsp::hull_sweep(h, from, to, hopbsp::BLOCK_SOLID);
+		hopbsp::hull_trace<double> tr = hopbsp::hull_sweep(h, from, to, hopbsp::BLOCK_SOLID);
 		assert(!tr.exited && "it was never inside anything to leave");
 		assert(tr.hit && "but slab B is an ordinary impact");
 	}
@@ -310,7 +310,7 @@ static void test_walk_reports_where_it_leaves_solid() {
 	// Buried the whole way: nothing to report, and `allsolid` still says why.
 	{
 		const double from[3] = { 10, 0, 0 }, to[3] = { 30, 0, 0 };
-		hopbsp::hull_trace tr = hopbsp::hull_sweep(h, from, to, hopbsp::BLOCK_SOLID);
+		hopbsp::hull_trace<double> tr = hopbsp::hull_sweep(h, from, to, hopbsp::BLOCK_SOLID);
 		assert(!tr.exited && !tr.hit && tr.allsolid);
 	}
 	printf("  walk_reports_where_it_leaves_solid ok\n");

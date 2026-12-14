@@ -67,8 +67,8 @@ static std::vector<uint8_t> make_pillar_map() {
 struct both {
 	std::shared_ptr<hopbsp::map_data> keep;
 	std::vector<hopbsp::fixed_plane> planes;
-	hopbsp::hull d[4];
-	hopbsp::basic_hull<F> f[4];
+	hopbsp::hull<double> d[4];
+	hopbsp::hull<F> f[4];
 };
 
 static void load(both &m, const std::vector<uint8_t> &blob) {
@@ -79,7 +79,7 @@ static void load(both &m, const std::vector<uint8_t> &blob) {
 	const auto &v = m.keep->view;
 	for (int i = 0; i < v.plane_count; ++i) m.planes.push_back(hopbsp::to_fixed(v.planes[i]));
 	for (int i = 0; i < 4; ++i) {
-		hopbsp::hull &d = m.d[i];
+		hopbsp::hull<double> &d = m.d[i];
 		d.planes = v.planes;
 		d.leafs = v.leafs;
 		d.leaf_count = v.leaf_count;
@@ -88,7 +88,7 @@ static void load(both &m, const std::vector<uint8_t> &blob) {
 		else d.clipnodes = v.clipnodes, d.node_count = v.clipnode_count;
 		// The same trees, read through the aligned records: the blob's lumps are whole words.
 		assert(reinterpret_cast<uintptr_t>(d.planes) % 4 == 0);
-		hopbsp::basic_hull<F> &f = m.f[i];
+		hopbsp::hull<F> &f = m.f[i];
 		f.planes = m.planes.data();
 		f.nodes = reinterpret_cast<const hopbsp::aligned_node *>(d.nodes);
 		f.leafs = reinterpret_cast<const hopbsp::aligned_leaf *>(d.leafs);
@@ -105,7 +105,7 @@ static void to_f(const double in[3], F out[3]) { for (int i = 0; i < 3; ++i) out
 struct tally {
 	int compared = 0, flips = 0;
 	double worst_pos = 0, worst_normal = 0;
-	void trace(const hopbsp::hull_trace &d, const hopbsp::basic_hull_trace<F> &f, double len) {
+	void trace(const hopbsp::hull_trace<double> &d, const hopbsp::hull_trace<F> &f, double len) {
 		++compared;
 		if (d.hit != f.hit || d.allsolid != f.allsolid || d.exited != f.exited) { ++flips; return; }
 		for (int i = 0; i < 3; ++i) {
@@ -162,8 +162,8 @@ static void test_fixed_traces_match_double() {
 	const int N = 20000;
 	for (int k = 0; k < N; ++k) {
 		const int hi = (next() % 3 == 0) ? 1 : 0;
-		const hopbsp::hull &hd = m.d[hi];
-		const hopbsp::basic_hull<F> &hf = m.f[hi];
+		const hopbsp::hull<double> &hd = m.d[hi];
+		const hopbsp::hull<F> &hf = m.f[hi];
 		double a[3], b[3], half[3], prefer[3], dir[3] = { 0, 0, 0 };
 		for (int i = 0; i < 3; ++i) {
 			a[i] = uniform(i == 2 ? -80 : -200, i == 2 ? 260 : 200);
@@ -178,8 +178,8 @@ static void test_fixed_traces_match_double() {
 		                             (b[2] - a[2]) * (b[2] - a[2]));
 
 		// A turn about z, on the grid in both, so the two bases are the same rotation.
-		hopbsp::mover_basis bd;
-		hopbsp::basic_mover_basis<F> bfx;
+		hopbsp::mover_basis<double> bd;
+		hopbsp::mover_basis<F> bfx;
 		const double yaw = uniform(0, 6.2831853);
 		const double c = grid(std::cos(yaw)), s = grid(std::sin(yaw));
 		const double ax[3][3] = { { c, -s, 0 }, { s, c, 0 }, { 0, 0, 1 } };

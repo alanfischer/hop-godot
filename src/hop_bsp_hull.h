@@ -14,8 +14,7 @@
 // can trace the same trees with the same code.
 //
 // Every type and function is templated on the scalar S: double, which is what the
-// traceable uses and what the plain names (hull, hull_trace, mover_basis, sweep_skin)
-// mean, or hop::fixed16. What differs between them is gathered in hull_math<S>.
+// traceable uses, or hop::fixed16. What differs between them is gathered in hull_math<S>.
 //
 // The double instantiation is the original code, expression for expression: operands are
 // grouped as they were and nothing is reassociated, so it gives bit-identical results.
@@ -263,7 +262,7 @@ template <typename S> using same_t = typename same<S>::type;
 // hulls 1..3 descend `clipnodes`, whose negative children ARE the contents.
 // Both are addressed through child(), so the trace is written once.
 template <typename S>
-struct basic_hull {
+struct hull {
 	const typename hull_math<S>::plane *planes = nullptr;
 	const typename hull_math<S>::node *nodes = nullptr;
 	const typename hull_math<S>::leaf *leafs = nullptr;
@@ -303,7 +302,6 @@ struct basic_hull {
 		}
 	}
 };
-using hull = basic_hull<double>;
 
 // Which contents values stop a trace, as a bitmask over -contents (SOLID = -2 →
 // bit 2). GoldSrc blocks on CONTENTS_SOLID alone; sky, water, slime and lava are
@@ -322,7 +320,7 @@ inline constexpr int BLOCK_SOLID = blocking_bit(hop_bsp::CONTENTS_SOLID);
 inline constexpr int CONTENTS_BITS = 0xFFFE;
 
 template <typename S>
-struct basic_hull_trace {
+struct hull_trace {
 	S fraction = hull_math<S>::lit(1.0);
 	S endpos[3] = {};
 	S normal[3] = {};
@@ -349,7 +347,6 @@ struct basic_hull_trace {
 	// like from the side you emerge on, which is what an exit decal or puff wants.
 	S exit_normal[3] = {};
 };
-using hull_trace = basic_hull_trace<double>;
 
 // Signed distance of `p` from a plane. Solid is the back side (d < 0).
 template <typename S>
@@ -372,7 +369,7 @@ inline S plane_dist(const typename hull_math<S>::plane &pl, const S p[3]) {
 // what actually decide. Symmetric inflation is expressed instead by the crosspoint
 // back-off in recursive_hull_check, which needs no bias at all.
 template <bool Clip, typename S>
-inline int point_contents_in(const basic_hull<S> &h, int num, const S p[3], S bias) {
+inline int point_contents_in(const hull<S> &h, int num, const S p[3], S bias) {
 	while (num >= 0) {
 		if (num >= h.node_count) return hop_bsp::CONTENTS_SOLID;
 		S d = plane_dist(h.planes[h.template planenum_in<Clip>(num)], p) - bias;
@@ -383,7 +380,7 @@ inline int point_contents_in(const basic_hull<S> &h, int num, const S p[3], S bi
 
 // The walk above, reading the hull's tree in whichever format it has.
 template <typename S>
-inline int hull_point_contents_biased(const basic_hull<S> &h, int num, const same_t<S> p[3],
+inline int hull_point_contents_biased(const hull<S> &h, int num, const same_t<S> p[3],
                                       same_t<S> bias) {
 	return h.clipnodes ? point_contents_in<true>(h, num, p, bias)
 	                   : point_contents_in<false>(h, num, p, bias);
@@ -391,7 +388,7 @@ inline int hull_point_contents_biased(const basic_hull<S> &h, int num, const sam
 
 // Contents at point `p` (GoldSrc space), descending from node `num`.
 template <typename S>
-inline int hull_point_contents(const basic_hull<S> &h, int num, const same_t<S> p[3]) {
+inline int hull_point_contents(const hull<S> &h, int num, const same_t<S> p[3]) {
 	return hull_point_contents_biased(h, num, p, S{});
 }
 
@@ -403,7 +400,7 @@ inline int hull_point_contents(const basic_hull<S> &h, int num, const same_t<S> 
 // Only a fallback for hull_push_out — the nearest face of a leaf is very often not a
 // way out of the SOLID, see there.
 template <typename S>
-inline bool hull_nearest_leaf_plane(const basic_hull<S> &h, int num, const same_t<S> p[3],
+inline bool hull_nearest_leaf_plane(const hull<S> &h, int num, const same_t<S> p[3],
                                     int blocking, same_t<S> normal[3], same_t<S> &depth) {
 	using M = hull_math<S>;
 	S best = M::huge();
@@ -449,7 +446,7 @@ inline bool hull_nearest_leaf_plane(const basic_hull<S> &h, int num, const same_
 // hext = (half_length, 0, 0) — plus its radius. Both reduce to ONE symmetric offset
 // per plane, which is all a Minkowski-expanded hull can hold.
 template <typename S>
-struct basic_mover_basis {
+struct mover_basis {
 	S axis[3][3] = { { hull_math<S>::lit(1.0), S{}, S{} },
 	                 { S{}, hull_math<S>::lit(1.0), S{} },
 	                 { S{}, S{}, hull_math<S>::lit(1.0) } };
@@ -463,16 +460,15 @@ struct basic_mover_basis {
 	S axial[3] = {};
 	bool oriented = false;
 };
-using mover_basis = basic_mover_basis<double>;
 
 // The basis of everything that does not turn.
-template <typename S> inline constexpr basic_mover_basis<S> identity_basis {};
+template <typename S> inline constexpr mover_basis<S> identity_basis {};
 
 // The support function of a box: how far half-extents `half`, turned by `b`, reach
 // past their centre along `n`. Axis-aligned this is the familiar |n|.half; turned, it
 // is the same sum taken against the mover's own axes, sum_j |n.m_j| * half_j.
 template <typename N, typename S>
-inline S box_support(const N n[3], const same_t<S> half[3], const basic_mover_basis<S> &b) {
+inline S box_support(const N n[3], const same_t<S> half[3], const mover_basis<S> &b) {
 	if (!b.oriented) return hull_math<S>::support(n, half);
 	// Oriented, the shape describes itself: `half` is the caller's axis-aligned bound
 	// and no longer the right answer. A capsule's spine contributes |n.axis| * half and
@@ -508,7 +504,7 @@ inline S box_support(const N n[3], const same_t<S> half[3], const basic_mover_ba
 // face toward an edge as the body tips onto it.
 template <typename S>
 inline void box_support_point(const same_t<S> n[3], const same_t<S> half[3],
-                              const basic_mover_basis<S> &b, same_t<S> out[3]) {
+                              const mover_basis<S> &b, same_t<S> out[3]) {
 	using M = hull_math<S>;
 	out[0] = out[1] = out[2] = S{};
 	const S *h = b.oriented ? b.hext : half;
@@ -541,14 +537,14 @@ inline void box_support_point(const same_t<S> n[3], const same_t<S> half[3],
 // of which ask "how far does the mover reach THAT way" in hull axes rather than the
 // mover's own.
 template <typename S>
-inline void box_world_half(const same_t<S> half[3], const basic_mover_basis<S> &b,
+inline void box_world_half(const same_t<S> half[3], const mover_basis<S> &b,
                            same_t<S> out[3]) {
 	for (int i = 0; i < 3; ++i) out[i] = b.oriented ? b.axial[i] : half[i];
 }
 
 // Fill the axial cache. Called once, when the basis is built.
 template <typename S>
-inline void set_axial(basic_mover_basis<S> &b) {
+inline void set_axial(mover_basis<S> &b) {
 	for (int i = 0; i < 3; ++i) {
 		S e[3] = {};
 		e[i] = hull_math<S>::lit(1.0);
@@ -581,7 +577,7 @@ inline void set_axial(basic_mover_basis<S> &b) {
 // `bias` is the STUCK_SLOP plane TRANSLATION, whose question is directional ("is this
 // mover resting on the surface, or in it") and which no symmetric expansion expresses.
 template <typename S>
-struct basic_sweep_skin {
+struct sweep_skin {
 	S half[3] = {};                // mover half-extents (GoldSrc units); expands the hull
 	S grow = {};                   // >= 0: crosspoint back-off (speculative margin)
 	S bias = {};                   // <= 0: the STUCK_SLOP plane translation, or 0 for none
@@ -589,9 +585,8 @@ struct basic_sweep_skin {
 	// The mover's axes; identity for everything that does not turn. Pointed at rather than
 	// held: a sweep is built per query, and copying a basis into each was a twentieth of a
 	// trace on the GBA. It is read only during the sweep it was handed to.
-	const basic_mover_basis<S> *basis = &identity_basis<S>;
+	const mover_basis<S> *basis = &identity_basis<S>;
 };
-using sweep_skin = basic_sweep_skin<double>;
 
 // How far the mover's box reaches past its centre along `pl`'s normal: the amount
 // that plane moves outward when the hull is expanded for this box. Axial planes
@@ -599,7 +594,7 @@ using sweep_skin = basic_sweep_skin<double>;
 // only for an axis-aligned mover, since a turned box does not line up with them.
 template <typename S>
 inline S plane_offset(const typename hull_math<S>::plane &pl, const same_t<S> half[3],
-                      const basic_mover_basis<S> &b) {
+                      const mover_basis<S> &b) {
 	if (pl.type < 3) return b.oriented ? b.axial[pl.type] : half[pl.type];
 	return box_support(pl.normal, half, b);
 }
@@ -608,9 +603,9 @@ inline S plane_offset(const typename hull_math<S>::plane &pl, const same_t<S> ha
 // the hull, splitting the segment at every plane crossing. Returns false once the
 // trace has been stopped.
 template <bool Clip, typename S>
-inline bool recursive_hull_check_in(const basic_hull<S> &h, int num, S p1f, S p2f,
+inline bool recursive_hull_check_in(const hull<S> &h, int num, S p1f, S p2f,
                                     const S p1[3], const S p2[3], int blocking,
-                                    basic_hull_trace<S> &tr, const basic_sweep_skin<S> &skin) {
+                                    hull_trace<S> &tr, const sweep_skin<S> &skin) {
 	using M = hull_math<S>;
 	if (num < 0) {
 		if ((blocking & blocking_bit(num)) == 0) tr.allsolid = false;
@@ -709,19 +704,19 @@ inline bool recursive_hull_check_in(const basic_hull<S> &h, int num, S p1f, S p2
 
 // The walk above, reading the hull's tree in whichever format it has.
 template <typename S>
-inline bool recursive_hull_check(const basic_hull<S> &h, int num, same_t<S> p1f, same_t<S> p2f,
+inline bool recursive_hull_check(const hull<S> &h, int num, same_t<S> p1f, same_t<S> p2f,
                                  const same_t<S> p1[3], const same_t<S> p2[3], int blocking,
-                                 basic_hull_trace<S> &tr, const basic_sweep_skin<S> &skin) {
+                                 hull_trace<S> &tr, const sweep_skin<S> &skin) {
 	return h.clipnodes ? recursive_hull_check_in<true>(h, num, p1f, p2f, p1, p2, blocking, tr, skin)
 	                   : recursive_hull_check_in<false>(h, num, p1f, p2f, p1, p2, blocking, tr, skin);
 }
 
 // Full point sweep through one hull, GoldSrc space in and out.
 template <typename S>
-inline basic_hull_trace<S> hull_sweep_skin(const basic_hull<S> &h, const same_t<S> start[3],
+inline hull_trace<S> hull_sweep_skin(const hull<S> &h, const same_t<S> start[3],
                                            const same_t<S> end[3], int blocking,
-                                           const basic_sweep_skin<S> &skin) {
-	basic_hull_trace<S> tr;
+                                           const sweep_skin<S> &skin) {
+	hull_trace<S> tr;
 	for (int i = 0; i < 3; ++i) tr.endpos[i] = end[i];
 	if (!h.valid()) { tr.allsolid = false; return tr; }
 	recursive_hull_check(h, h.root, S{}, hull_math<S>::lit(1.0), start, end, blocking, tr, skin);
@@ -731,9 +726,9 @@ inline basic_hull_trace<S> hull_sweep_skin(const basic_hull<S> &h, const same_t<
 // A skin for a mover of size `half` (GoldSrc units), with `grow` as its speculative
 // crosspoint back-off. All-zero half extents give the plain point walk back.
 template <typename S>
-inline basic_sweep_skin<S> box_skin(const S half[3], same_t<S> grow,
-                                    const basic_mover_basis<S> &basis = identity_basis<S>) {
-	basic_sweep_skin<S> s;
+inline sweep_skin<S> box_skin(const S half[3], same_t<S> grow,
+                                    const mover_basis<S> &basis = identity_basis<S>) {
+	sweep_skin<S> s;
 	s.grow = grow;
 	s.basis = &basis;
 	for (int i = 0; i < 3; ++i) {
@@ -745,10 +740,10 @@ inline basic_sweep_skin<S> box_skin(const S half[3], same_t<S> grow,
 
 // The ordinary point sweep, stopped `grow` short of whatever it crosses.
 template <typename S>
-inline basic_hull_trace<S> hull_sweep(const basic_hull<S> &h, const same_t<S> start[3],
+inline hull_trace<S> hull_sweep(const hull<S> &h, const same_t<S> start[3],
                                       const same_t<S> end[3], int blocking = BLOCK_SOLID,
                                       same_t<S> grow = S{}) {
-	basic_sweep_skin<S> skin;
+	sweep_skin<S> skin;
 	skin.grow = grow;
 	return hull_sweep_skin(h, start, end, blocking, skin);
 }
@@ -757,10 +752,10 @@ inline basic_hull_trace<S> hull_sweep(const basic_hull<S> &h, const same_t<S> st
 // descends it (see sweep_skin), so the box stops ON surfaces instead of passing
 // through them until its centre is inside.
 template <typename S>
-inline basic_hull_trace<S> hull_sweep_box(const basic_hull<S> &h, const same_t<S> start[3],
+inline hull_trace<S> hull_sweep_box(const hull<S> &h, const same_t<S> start[3],
                                           const same_t<S> end[3], int blocking,
                                           const same_t<S> half[3], same_t<S> grow,
-                                          const basic_mover_basis<S> &basis = identity_basis<S>) {
+                                          const mover_basis<S> &basis = identity_basis<S>) {
 	return hull_sweep_skin(h, start, end, blocking, box_skin(half, grow, basis));
 }
 
@@ -769,11 +764,11 @@ inline basic_hull_trace<S> hull_sweep_box(const basic_hull<S> &h, const same_t<S
 // surface is not treated as starting inside it. Named rather than spelled as a
 // negative margin: it is a different mechanism, not a smaller one.
 template <typename S>
-inline basic_hull_trace<S> hull_sweep_stuck_band(const basic_hull<S> &h, const same_t<S> start[3],
+inline hull_trace<S> hull_sweep_stuck_band(const hull<S> &h, const same_t<S> start[3],
                                                  const same_t<S> end[3], int blocking,
                                                  const same_t<S> *half = nullptr,
-                                                 const basic_mover_basis<S> &basis = identity_basis<S>) {
-	basic_sweep_skin<S> skin = half ? box_skin(half, S{}, basis) : basic_sweep_skin<S>{};
+                                                 const mover_basis<S> &basis = identity_basis<S>) {
+	sweep_skin<S> skin = half ? box_skin(half, S{}, basis) : sweep_skin<S>{};
 	skin.bias = -hull_math<S>::lit(STUCK_SLOP);
 	return hull_sweep_skin(h, start, end, blocking, skin);
 }
@@ -789,12 +784,12 @@ inline basic_hull_trace<S> hull_sweep_stuck_band(const basic_hull<S> &h, const s
 // Moving AWAY from a flush surface needs no special case: backing off puts the start
 // inside the solid it is leaving, the walk gives up again, and the move stays free.
 template <typename S>
-inline basic_hull_trace<S> hull_sweep_off_surface(const basic_hull<S> &h, const same_t<S> start[3],
+inline hull_trace<S> hull_sweep_off_surface(const hull<S> &h, const same_t<S> start[3],
                                                   const same_t<S> end[3], int blocking,
                                                   const same_t<S> *half = nullptr,
-                                                  const basic_mover_basis<S> &basis = identity_basis<S>) {
+                                                  const mover_basis<S> &basis = identity_basis<S>) {
 	using M = hull_math<S>;
-	basic_hull_trace<S> miss;
+	hull_trace<S> miss;
 	miss.hit = false;
 	S dir[3];
 	for (int i = 0; i < 3; ++i) dir[i] = end[i] - start[i];
@@ -803,7 +798,7 @@ inline basic_hull_trace<S> hull_sweep_off_surface(const basic_hull<S> &h, const 
 	const S back = M::lit(DIST_EPSILON * 2.0);
 	S from[3];
 	for (int i = 0; i < 3; ++i) from[i] = start[i] - dir[i] / len * back;
-	basic_hull_trace<S> nudged = half ? hull_sweep_box(h, from, end, blocking, half, S{}, basis)
+	hull_trace<S> nudged = half ? hull_sweep_box(h, from, end, blocking, half, S{}, basis)
 	                                  : hull_sweep(h, from, end, blocking, S{});
 	if (!nudged.hit) return miss;
 	nudged.fraction = (nudged.fraction * (len + back) - back) / len;
@@ -848,7 +843,7 @@ inline basic_hull_trace<S> hull_sweep_off_surface(const basic_hull<S> &h, const 
 // file warns is not an inward shrink (see hull_point_contents_biased) and so can diverge
 // from the first on a non-axial plane.
 template <typename S>
-inline S hull_inside_distance(const basic_hull<S> &h, int root, const same_t<S> p[3],
+inline S hull_inside_distance(const hull<S> &h, int root, const same_t<S> p[3],
                               const same_t<S> dir[3], same_t<S> limit, int blocking,
                               bool *verified = nullptr) {
 	using M = hull_math<S>;
@@ -856,7 +851,7 @@ inline S hull_inside_distance(const basic_hull<S> &h, int root, const same_t<S> 
 	const S away[3] = {
 		p[0] + dir[0] * limit, p[1] + dir[1] * limit, p[2] + dir[2] * limit
 	};
-	basic_hull_trace<S> tr = hull_sweep(h, p, away, ~blocking & CONTENTS_BITS);
+	hull_trace<S> tr = hull_sweep(h, p, away, ~blocking & CONTENTS_BITS);
 	if (!tr.hit) return M::lit(-1.0);  // nothing but solid this way, as far as the budget reaches
 	// The crosspoint sits DIST_EPSILON on the near side of the plane it stopped at, which
 	// here is the inside, so the free space starts that much further out.
@@ -979,7 +974,7 @@ inline bool against_the_sweep(const S dir[3], same_t<S> dist, const same_t<S> *p
 // question callers otherwise ask again straight afterwards, at a full root-to-leaf
 // descent per traceable per trace.
 template <typename S>
-inline bool hull_push_out(const basic_hull<S> &h, int root, const same_t<S> p[3], int blocking,
+inline bool hull_push_out(const hull<S> &h, int root, const same_t<S> p[3], int blocking,
                           const same_t<S> extent[3], same_t<S> normal[3], same_t<S> &depth,
                           bool *in_solid = nullptr, const same_t<S> *prefer = nullptr) {
 	using M = hull_math<S>;
@@ -1105,7 +1100,7 @@ inline bool hull_push_out(const basic_hull<S> &h, int root, const same_t<S> p[3]
 // (the layer-9 body) this is never true, and hulls 1..3 have no sky at all — the
 // compiler bakes it solid there, so players still collide with it.
 template <typename S>
-inline bool stopped_against_sky(const basic_hull<S> &h, const basic_hull_trace<S> &tr, int blocking) {
+inline bool stopped_against_sky(const hull<S> &h, const hull_trace<S> &tr, int blocking) {
 	if (!tr.hit || (blocking & blocking_bit(hop_bsp::CONTENTS_SKY)) != 0) return false;
 	return hull_point_contents(h, h.root, tr.endpos) == hop_bsp::CONTENTS_SKY;
 }

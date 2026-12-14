@@ -180,7 +180,7 @@ public:
 		godot_to_gs(lend, e);
 
 		// A ray is a point mover: hull 0, no offset.
-		hopbsp::hull_trace ht = hopbsp::hull_sweep(hulls_[0], s, e, blocking_);
+		hopbsp::hull_trace<double> ht = hopbsp::hull_sweep(hulls_[0], s, e, blocking_);
 
 		// What it crossed wins, when it crossed anything -- but the report says whether the
 		// segment also began buried, instead of making the caller infer it from the time.
@@ -278,7 +278,7 @@ private:
 		bool valid = false;
 		int hull = 0;
 		double start[3] = {}, offset[3] = {}, half[3] = {};
-		hopbsp::mover_basis basis;
+		hopbsp::mover_basis<double> basis;
 		double margin_gs = 0;
 	};
 
@@ -297,7 +297,7 @@ private:
 		// The mover's own axes in this model's frame, for a body that turns under
 		// torque. Everything else — players, doors, projectiles — gets the identity
 		// and the axis-aligned path below, bit for bit as before.
-		const hopbsp::mover_basis basis = mover_basis_gs(s, orientation);
+		const hopbsp::mover_basis<double> basis = mover_basis_gs(s, orientation);
 
 		int hi = hopbsp::hull_for_size(maxs[0] - mins[0], maxs[2] - mins[2]);
 		// Hulls 1..3 are trees the map compiler already expanded for one fixed box, and
@@ -308,7 +308,7 @@ private:
 		// exist only in 1..3), which is the right trade for debris and the reason this
 		// is gated on rotates_dynamically() rather than on having an orientation.
 		if (basis.oriented) hi = 0;
-		const hopbsp::hull &h = hulls_[hi];
+		const hopbsp::hull<double> &h = hulls_[hi];
 		if (!h.valid()) return;
 		// The box this trace is effectively expanded around, and how the mover maps
 		// onto it. Decided once, here, because four things downstream depend on it —
@@ -559,7 +559,7 @@ private:
 			return;
 		}
 
-		hopbsp::hull_trace ht = hopbsp::hull_sweep_box(h, start, end, blocking_, half, margin_gs, basis);
+		hopbsp::hull_trace<double> ht = hopbsp::hull_sweep_box(h, start, end, blocking_, half, margin_gs, basis);
 
 		// `margin_gs` inflates the hull, so a mover merely RESTING against a wall
 		// starts the sweep inside the inflated solid even though it is not touching
@@ -597,7 +597,7 @@ private:
 		// special case: backing off puts the start inside the solid it is leaving, the
 		// walk gives up again, and the move stays free, which is correct.
 		if (!ht.hit && ht.allsolid) {
-			hopbsp::hull_trace nudged = hopbsp::hull_sweep_off_surface(h, start, end, blocking_, half, basis);
+			hopbsp::hull_trace<double> nudged = hopbsp::hull_sweep_off_surface(h, start, end, blocking_, half, basis);
 			if (nudged.hit) ht = nudged;
 		}
 
@@ -810,8 +810,8 @@ private:
 	// gate is load-bearing beyond mere caution — an oriented mover is forced onto hull 0
 	// (see trace_solid), so letting a player's capsule through here would take players
 	// off the sized hulls they are built for.
-	hopbsp::mover_basis mover_basis_gs(hop::solid<T> *s, const hop::mat3<T> &orientation) const {
-		hopbsp::mover_basis b;
+	hopbsp::mover_basis<double> mover_basis_gs(hop::solid<T> *s, const hop::mat3<T> &orientation) const {
+		hopbsp::mover_basis<double> b;
 		if (s == nullptr || !s->rotates_dynamically()) return b;
 
 		hop::mat3<T> Rm = s->get_orientation();
@@ -914,7 +914,7 @@ private:
 	// out by the same radius. Traced as its bounding box instead (which is what it got
 	// before), a ball rests on the box's corner reach: exact on a level floor, and a
 	// whole 58% of its radius high on a 45-degree slope.
-	bool single_centred_sphere(hop::solid<T> *s, hopbsp::mover_basis &b) const {
+	bool single_centred_sphere(hop::solid<T> *s, hopbsp::mover_basis<double> &b) const {
 		hop::shape<T> *sh = single_centred_shape(s, hop::shape_type::sphere);
 		if (sh == nullptr) return false;
 		const hop::sphere<T> &sp = sh->get_sphere();
@@ -935,7 +935,7 @@ private:
 	// contact then lands under the centre, the lever arm vanishes, and a gib stands
 	// exactly as it did before while the other axis's test passes.
 	bool single_centred_capsule(hop::solid<T> *s, const hop::mat3<T> &Rm,
-	                            hopbsp::mover_basis &b) const {
+	                            hopbsp::mover_basis<double> &b) const {
 		hop::shape<T> *sh = single_centred_shape(s, hop::shape_type::capsule);
 		if (sh == nullptr) return false;
 		const hop::capsule<T> &c = sh->get_capsule();
@@ -991,7 +991,7 @@ private:
 		struct found { double n[3]; double depth; };
 		found hits[6];
 		int nh = 0;
-		const hopbsp::hull &h = hulls_[f.hull];
+		const hopbsp::hull<double> &h = hulls_[f.hull];
 		double wh[3];
 		hopbsp::box_world_half(f.half, f.basis, wh);
 		for (int ai = 0; ai < 6; ++ai) {
@@ -1041,8 +1041,8 @@ private:
 	// Per-axis rather than one radius because the box need not be a cube — a 24x24x40
 	// corpse capsule reaches 20 units down and 12 sideways, and measuring the floor
 	// with the sideways number is what left it resting inside the floor.
-	bool nearest_surface(const hopbsp::hull &h, const double p[3], double margin,
-	                     const double half[3], const hopbsp::mover_basis &basis,
+	bool nearest_surface(const hopbsp::hull<double> &h, const double p[3], double margin,
+	                     const double half[3], const hopbsp::mover_basis<double> &basis,
 	                     double n[3], double &depth) const {
 		static const double axes[6][3] = {
 			{ 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 }
@@ -1072,10 +1072,10 @@ private:
 	// Distance from `p` to the first blocking surface along `dir`, or -1 if none
 	// within `limit`. `dir` is a unit GoldSrc-space direction; `out_n`, when given,
 	// receives the surface normal.
-	double surface_gap(const hopbsp::hull &h, const double p[3], const double dir[3],
+	double surface_gap(const hopbsp::hull<double> &h, const double p[3], const double dir[3],
 	                   double limit, double *out_n = nullptr) const {
 		const double e[3] = { p[0] + dir[0] * limit, p[1] + dir[1] * limit, p[2] + dir[2] * limit };
-		hopbsp::hull_trace t = hopbsp::hull_sweep(h, p, e, blocking_);
+		hopbsp::hull_trace<double> t = hopbsp::hull_sweep(h, p, e, blocking_);
 		if (!t.hit && t.allsolid) {
 			// `p` is exactly ON this surface. The hull walk calls a start that sits on
 			// a plane solid and gives up with no surface at all, so the one contact a
@@ -1098,7 +1098,7 @@ private:
 	std::shared_ptr<hopbsp::map_data> map_;  // keeps the shared bytes alive
 	hop_bsp::BlobView view_;
 	const hop_bsp::BSPModel *model_ = nullptr;
-	hopbsp::hull hulls_[4];
+	hopbsp::hull<double> hulls_[4];
 	hop::aa_box<T> bound_;
 	int blocking_ = hopbsp::BLOCK_SOLID;
 	double scale_ = 1.0;

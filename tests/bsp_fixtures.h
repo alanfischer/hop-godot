@@ -227,14 +227,14 @@ inline std::unique_ptr<HopBspTraceable<T>> load(const std::vector<uint8_t> &blob
 // Hull 0 of a fixture blob, for a test that drives the hull walk directly rather than going
 // through a traceable (hull_trace is what carries the walk's answer, and HopBspTraceable does
 // not surface it). `keep` holds the parsed map alive for as long as the hull is used.
-inline hopbsp::hull fixture_hull0(const std::vector<uint8_t> &blob,
+inline hopbsp::hull<double> fixture_hull0(const std::vector<uint8_t> &blob,
                                   std::shared_ptr<hopbsp::map_data> &keep) {
 	keep = std::make_shared<hopbsp::map_data>();
 	bool ok = keep->load(blob.data(), blob.size());
 	assert(ok && "blob failed to parse");
 	(void)ok;
 	const auto &view = keep->view;
-	hopbsp::hull h {};
+	hopbsp::hull<double> h {};
 	h.planes = view.planes;
 	h.leafs = view.leafs;
 	h.leaf_count = view.leaf_count;

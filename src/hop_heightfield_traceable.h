@@ -5,6 +5,7 @@
 #include <cmath>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 #include "hop_heightfield_hull.h"
@@ -21,8 +22,12 @@
 // The triangles answer:
 //   * a mover that turns (rotates_dynamically), which a grown grid cannot hold, as hulls
 //     1..3 cannot hold one in a BSP;
-//   * a grid that is turned in the world (a rotated CollisionShape3D or body): the box would
-//     no longer be square to the grid;
+//   * a grid that is turned in the world (a rotated CollisionShape3D or body) by anything but
+//     whole quarter turns about the vertical: the box would no longer be square to the grid.
+//     A grid turned by quarter turns (a terrain node yawed 90, 180 or 270 degrees, as
+//     Wanderyn's island is) is still square to the box: the sweep goes into the grid's
+//     frame, with the footprint's sides swapped for a quarter or three-quarter turn, and
+//     the hit comes back out of it;
 //   * rays. A point sweep meets exactly the triangles a ray does, so there is nothing to win,
 //     and the triangles keep a ray from below the ground hitting its underside, where a hull
 //     calls everything under the surface solid.
@@ -84,26 +89,34 @@ public:
 	int trace_solid(hop::collision<T> out[], int max_out, hop::solid<T> *s, const hop::vec3<T> &position,
 	                const hop::mat3<T> &orientation, const hop::segment<T> &seg, T margin,
 	                const hop::trace_query &query) override {
-		static const hop::mat3<T> identity;
-		if (!field_.valid() || orientation != identity || (s != nullptr && s->rotates_dynamically()))
+		quarter_turn q;
+		if (!field_.valid() || !q.from(orientation) || (s != nullptr && s->rotates_dynamically()))
 			return triangles_.trace_solid(out, max_out, s, position, orientation, seg, margin, query);
 		if (max_out < 1) return 0;
 		out[0].reset();
 
-		// The box, in hull units: half its size, and where its centre is from the origin.
+		// The box, in hull units and the grid's frame: half its size, and where its centre is
+		// from the origin. A quarter turn of the grid swaps the footprint's sides.
 		double half[3] = { 0, 0, 0 }, centre[3] = { 0, 0, 0 };
 		if (s != nullptr) {
 			const hop::aa_box<T> &b = s->get_local_bound();
-			to_field((b.mins.x + b.maxs.x) * 0.5, (b.mins.y + b.maxs.y) * 0.5, (b.mins.z + b.maxs.z) * 0.5, centre);
-			to_field((b.maxs.x - b.mins.x) * 0.5, (b.maxs.y - b.mins.y) * 0.5, (b.maxs.z - b.mins.z) * 0.5, half);
+			double cx = ((double)b.mins.x + (double)b.maxs.x) * 0.5, cz = ((double)b.mins.z + (double)b.maxs.z) * 0.5;
+			double hx = ((double)b.maxs.x - (double)b.mins.x) * 0.5, hz = ((double)b.maxs.z - (double)b.mins.z) * 0.5;
+			q.to_grid(cx, cz);
+			if (q.swaps()) std::swap(hx, hz);
+			to_field(cx, ((double)b.mins.y + (double)b.maxs.y) * 0.5, cz, centre);
+			to_field(hx, ((double)b.maxs.y - (double)b.mins.y) * 0.5, hz, half);
 		}
 		const grown_field<double> &g = grown(half[0], half[1]);
 
 		double start[3], end[3];
-		to_field((double)(seg.origin.x - position.x), (double)(seg.origin.y - position.y),
-		         (double)(seg.origin.z - position.z), start);
+		double sx = (double)(seg.origin.x - position.x), sz = (double)(seg.origin.z - position.z);
+		q.to_grid(sx, sz);
+		to_field(sx, (double)(seg.origin.y - position.y), sz, start);
 		double move[3];
-		to_field((double)seg.direction.x, (double)seg.direction.y, (double)seg.direction.z, move);
+		double mx = (double)seg.direction.x, mz = (double)seg.direction.z;
+		q.to_grid(mx, mz);
+		to_field(mx, (double)seg.direction.y, mz, move);
 		for (int k = 0; k < 3; ++k) {
 			start[k] += centre[k];
 			end[k] = start[k] + move[k];
@@ -130,7 +143,7 @@ public:
 			double depth = margin_f - gap;
 			if (gap < 0 && -gap > reach0) depth = margin_f + reach0;
 			if (depth <= 0) return 0;
-			set_contact(out[0], depth, n0, start, gap + reach0, seg.origin, position);
+			set_contact(out[0], depth, n0, start, gap + reach0, seg.origin, position, q);
 			return 1;
 		}
 
@@ -143,21 +156,21 @@ public:
 			// Up against it already, inside the margin: how far in, as the overlap reports it.
 			if (margin_f > 0 && ht.fraction <= 0 && over && margin_f - gap > 0)
 				c.depth = (T)((margin_f - gap) * units_);
-			c.normal = from_field_dir(ht.normal);
+			c.normal = from_field_dir(ht.normal, q);
 			double at[3], w[3];
 			const double r = reach(ht.normal, half);
 			for (int k = 0; k < 3; ++k) {
 				at[k] = ht.endpos[k] - centre[k];
 				w[k] = ht.endpos[k] - ht.normal[k] * r; // down the normal onto the ground
 			}
-			c.point = from_field(at, position);
-			c.impact = from_field(w, position);
+			c.point = from_field(at, position, q);
+			c.impact = from_field(w, position, q);
 			count = 1;
 		}
 		// The ground the box starts within the margin of, unless it is the surface just hit.
 		if (max_out > 1 && max_out > count && margin_f > 0 && over && gap < margin_f &&
 		    (count == 0 || ht.normal[0] * n0[0] + ht.normal[1] * n0[1] + ht.normal[2] * n0[2] <= 0.95)) {
-			set_contact(out[count], margin_f - gap, n0, start, gap + reach0, seg.origin, position);
+			set_contact(out[count], margin_f - gap, n0, start, gap + reach0, seg.origin, position, q);
 			++count;
 		}
 		return count;
@@ -180,6 +193,41 @@ private:
 		field_fit<double> fit;
 		grown_field<double> g;
 	};
+	// A grid turned about the vertical by a whole number of quarter turns: an integer
+	// rotation, applied about the grid's origin in Godot's x and z. Anything else is left to
+	// the triangles.
+	struct quarter_turn {
+		int m[3][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+
+		// Is `o` such a turn? The identity is (no turn). Entries are taken within a hair of
+		// 0 and +-1, as a basis rebuilt from a quaternion (Godot's 180-degree yaw) comes back.
+		bool from(const hop::mat3<T> &o) {
+			for (int i = 0; i < 3; ++i)
+				for (int j = 0; j < 3; ++j) {
+					const double v = (double)o.at(i, j);
+					const double r = std::round(v);
+					if (std::fabs(v - r) > 1e-4) return false;
+					m[i][j] = (int)r;
+				}
+			// Up stays up, and the rest turns about it: not a tilt, not a mirror.
+			if (m[1][1] != 1 || m[0][1] != 0 || m[2][1] != 0 || m[1][0] != 0 || m[1][2] != 0) return false;
+			return m[0][0] == m[2][2] && m[0][2] == -m[2][0] && m[0][0] * m[0][0] + m[0][2] * m[0][2] == 1;
+		}
+		// A quarter or three-quarter turn: the grid's x lies along the world's z.
+		bool swaps() const { return m[0][0] == 0; }
+		// World x, z into the grid's frame (the transpose), and back.
+		void to_grid(double &x, double &z) const {
+			const double gx = m[0][0] * x + m[2][0] * z, gz = m[0][2] * x + m[2][2] * z;
+			x = gx;
+			z = gz;
+		}
+		void to_world(double &x, double &z) const {
+			const double wx = m[0][0] * x + m[0][2] * z, wz = m[2][0] * x + m[2][2] * z;
+			x = wx;
+			z = wz;
+		}
+	};
+
 	// One grid a footprint, kept for the traceable's life: a world has few sizes of mover.
 	// Built under the lock and never moved after (each behind its own pointer), so a grid
 	// handed out stays good while another is grown.
@@ -206,29 +254,37 @@ private:
 	// An overlap at time 0: `depth` in hull units against the inflated surface, the witness
 	// `down` along -n from the box's centre.
 	void set_contact(hop::collision<T> &c, double depth, const double n[3], const double start[3],
-	                 double down, const hop::vec3<T> &origin, const hop::vec3<T> &position) const {
+	                 double down, const hop::vec3<T> &origin, const hop::vec3<T> &position,
+	                 const quarter_turn &q) const {
 		c.time = T {};
 		c.depth = (T)(depth * units_);
-		c.normal = from_field_dir(n);
+		c.normal = from_field_dir(n, q);
 		c.point = origin;
 		double w[3];
 		for (int k = 0; k < 3; ++k) w[k] = start[k] - n[k] * down;
-		c.impact = from_field(w, position);
+		c.impact = from_field(w, position, q);
 	}
 
 	// Godot (x, y, z) in metres to the hull's (x, z, y) in its units, and back. The swap is
-	// its own inverse; directions take it with no scale.
+	// its own inverse; directions take it with no scale. Going in, the caller has already
+	// turned x and z into the grid's frame; coming out, they are turned back to the world's.
 	void to_field(double x, double y, double z, double out[3]) const {
 		out[0] = x * inv_units_;
 		out[1] = z * inv_units_;
 		out[2] = y * inv_units_;
 	}
-	hop::vec3<T> from_field(const double p[3], const hop::vec3<T> &position) const {
-		hop::vec3<T> v((T)(p[0] * units_), (T)(p[2] * units_), (T)(p[1] * units_));
+	hop::vec3<T> from_field(const double p[3], const hop::vec3<T> &position, const quarter_turn &q) const {
+		double x = p[0] * units_, z = p[1] * units_;
+		q.to_world(x, z);
+		hop::vec3<T> v((T)x, (T)(p[2] * units_), (T)z);
 		hop::add(v, position);
 		return v;
 	}
-	static hop::vec3<T> from_field_dir(const double n[3]) { return hop::vec3<T>((T)n[0], (T)n[2], (T)n[1]); }
+	static hop::vec3<T> from_field_dir(const double n[3], const quarter_turn &q) {
+		double x = n[0], z = n[1];
+		q.to_world(x, z);
+		return hop::vec3<T>((T)x, (T)n[2], (T)z);
+	}
 };
 
 } // namespace hopbsp

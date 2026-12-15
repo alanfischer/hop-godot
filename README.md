@@ -123,8 +123,12 @@ player does: a capsule no longer sinks its round bottom into a slope. The grown 
 little above the exact ground where slopes meet under a box (a few millimetres at most on
 smooth terrain), but never below it.
 
+A heightmap turned about the vertical by whole quarter turns (a terrain node yawed 90, 180 or
+270 degrees) is still square to a mover's box, so it is traced as a hull too: the sweep goes into
+the grid's frame and its hit comes back out.
+
 The triangles still answer what a hull cannot: movers that turn (`rotates_dynamically`), a
-heightmap that is rotated in the world, and rays.
+heightmap turned by any other angle or tilted, and rays.
 
 The hull works in GoldSrc-sized units (0.025 m), so it keeps a surface gap of DIST_EPSILON,
 under a millimetre, as the BSP hulls do. It is on by default:

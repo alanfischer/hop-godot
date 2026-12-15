@@ -106,15 +106,17 @@ static void flat_ground() {
 }
 
 // The highest ground under a player standing at `at`, by rays down a 33 x 33 lattice over its
-// footprint: never above the true highest, and within a hair of it.
-static double ground_under(hop::traceable<T> &t, V at) {
+// footprint (half `hx` by `hz`, square to the world): never above the true highest, and within
+// a hair of it. `orientation` is the grid's.
+static double ground_under(hop::traceable<T> &t, V at, const hop::mat3<T> &orientation = hop::mat3<T>(),
+                           double hx = 0.4, double hz = 0.4) {
 	double top = -1e9;
 	for (int a = 0; a <= 32; ++a)
 		for (int b = 0; b <= 32; ++b) {
 			hop::collision<T> r;
 			hop::segment<T> seg;
-			seg.set_start_dir(vec(at.x - 0.4 + 0.8 * a / 32, 60, at.z - 0.4 + 0.8 * b / 32), vec(0, -120, 0));
-			t.trace_segment(r, V(), hop::mat3<T>(), seg, hop::default_trace_query);
+			seg.set_start_dir(vec(at.x - hx + 2 * hx * a / 32, 60, at.z - hz + 2 * hz * b / 32), vec(0, -120, 0));
+			t.trace_segment(r, V(), orientation, seg, hop::default_trace_query);
 			if (r.time < 1 && r.point.y > top) top = r.point.y;
 		}
 	return top;
@@ -167,6 +169,82 @@ static void hills_match_triangles() {
 	assert(refused == 0);
 }
 
+// A turn about the vertical by `degrees`, as the server builds a grid's orientation.
+static hop::mat3<T> yaw(double degrees) {
+	const double r = degrees * 3.14159265358979323846 / 180;
+	hop::mat3<T> m;
+	m.set_at(0, 0, (T)std::cos(r)); m.set_at(0, 2, (T)std::sin(r));
+	m.set_at(2, 0, (T)-std::sin(r)); m.set_at(2, 2, (T)std::cos(r));
+	return m;
+}
+
+static bool near(const V &a, const V &b, double tol) {
+	return std::fabs(a.x - b.x) < tol && std::fabs(a.y - b.y) < tol && std::fabs(a.z - b.z) < tol;
+}
+
+// A grid turned by whole quarter turns is still square to a box that does not turn, so it is
+// traced as a hull (Wanderyn's island is yawed 180 degrees).
+static void quarter_turns() {
+	ground g(hills);
+	auto p = player();
+	std::mt19937 rng(5);
+	std::uniform_real_distribution<double> at(-5.0, 5.0);
+
+	// Half a turn: the same as the hull over the grid laid out turned, traced unturned. A half
+	// turn keeps each cell's diagonal on the same line, so the two grids are the same ground.
+	ground flipped([](int i, int j) { return hills(W - 1 - i, W - 1 - j); });
+	const hop::mat3<T> half_turn = yaw(180);
+	for (int k = 0; k < 300; ++k) {
+		const V from = vec(at(rng), 4, at(rng));
+		const V move = vec(0.3 * (at(rng) / 5), -6, 0.3 * (at(rng) / 5));
+		hop::collision<T> a, b;
+		const int ha = sweep(g.hull, p.get(), from, move, 0, &a, 1, half_turn);
+		const int hb = sweep(flipped.hull, p.get(), from, move, 0, &b);
+		assert(ha == 1 && hb == 1);
+		assert(std::fabs(a.time - b.time) < 1e-5);
+		assert(near(a.point, b.point, 1e-4) && near(a.normal, b.normal, 1e-4) && near(a.impact, b.impact, 1e-4));
+
+		// And a step from rest along the ground.
+		const V step = vec(0.2, 0.05, -0.1);
+		const int sa = sweep(g.hull, p.get(), a.point, step, 0.02f, &a, 1, half_turn);
+		const int sb = sweep(flipped.hull, p.get(), b.point, step, 0.02f, &b);
+		assert(sa == sb);
+		if (sa) assert(std::fabs(a.time - b.time) < 1e-4 && near(a.normal, b.normal, 1e-4));
+	}
+	assert(g.hull.grown_count() == 1);
+	printf("half turn: 300 drops and steps match the hull over the grid laid out turned\n");
+
+	// Quarter turns, with a footprint longer than it is wide: it stands on the highest ground
+	// under it, as the turned triangles' rays find it, and never below.
+	hop::aa_box<T> long_box;
+	long_box.mins = vec(-0.4, 0, -0.8);
+	long_box.maxs = vec(0.4, 1.8, 0.8);
+	auto l = std::make_shared<hop::solid<T>>();
+	l->add_shape(std::make_shared<hop::shape<T>>(long_box));
+	for (double degrees : { 90.0, 180.0, 270.0, -90.0 }) {
+		ground t(hills);
+		const hop::mat3<T> R = yaw(degrees);
+		double worst_sunk = 0, worst_float = 0, mean_float = 0;
+		const int n = 300;
+		for (int k = 0; k < n; ++k) {
+			const V from = vec(at(rng) * 0.9, 4, at(rng) * 0.8);
+			hop::collision<T> c;
+			assert(sweep(t.hull, l.get(), from, vec(0.2, -6, 0.1), 0, &c, 1, R) == 1);
+			assert(c.normal.y > 0);
+			const double d = c.point.y - ground_under(t.tris, c.point, R, 0.4, 0.8);
+			if (-d > worst_sunk) worst_sunk = -d;
+			if (d > worst_float) worst_float = d;
+			mean_float += d;
+		}
+		mean_float /= n;
+		printf("turned %+.0f, %d drops of a 0.8 x 1.6 box: below the ground worst %.5f, above it mean %.4f worst %.4f m\n",
+		       degrees, n, worst_sunk, mean_float, worst_float);
+		assert(worst_sunk < 1e-5);
+		assert(mean_float < 0.05 && worst_float < 0.25);
+		assert(t.hull.grown_count() == 1); // the hull's, not the triangles'
+	}
+}
+
 // What the hull leaves to the triangles comes back from them unchanged.
 static void falls_back_to_triangles() {
 	ground g(hills);
@@ -176,8 +254,7 @@ static void falls_back_to_triangles() {
 	assert(p->rotates_dynamically());
 	std::mt19937 rng(11);
 	std::uniform_real_distribution<double> at(-5.0, 5.0);
-	hop::mat3<T> turned;
-	turned.set_at(0, 0, 0); turned.set_at(0, 2, 1); turned.set_at(2, 2, 0); turned.set_at(2, 0, -1);
+	hop::mat3<T> turned = yaw(30); // not a whole quarter turn
 	for (int k = 0; k < 50; ++k) {
 		const V from = vec(at(rng), 3, at(rng));
 		hop::collision<T> a, b;
@@ -208,6 +285,7 @@ int main() {
 	setvbuf(stdout, nullptr, _IONBF, 0);
 	flat_ground();
 	hills_match_triangles();
+	quarter_turns();
 	falls_back_to_triangles();
 	printf("ok\n");
 	return 0;

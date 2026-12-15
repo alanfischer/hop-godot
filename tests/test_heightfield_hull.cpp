@@ -43,6 +43,33 @@ static constexpr int W = 33, D = 33;
 static constexpr double CELL = 32;
 static constexpr double ORIGIN = -(W - 1) * CELL / 2; // centred, as hop's traceable is
 
+// A constant in either scalar.
+template <typename S> static S lit(double x) { return hopbsp::hull_math<S>::lit(x); }
+
+// A field's geometry: the test's grid, centred.
+template <typename S, typename H> static void frame(hopbsp::heightfield<S, H> &f) {
+	f.width = W;
+	f.depth = D;
+	for (int k = 0; k < 2; ++k) {
+		f.origin[k] = lit<S>(ORIGIN);
+		f.cell[k] = lit<S>(CELL);
+	}
+}
+
+// The grid grown for a box of half width hx, as a caller would grow it.
+template <typename S, typename H>
+static void grow_for(const hopbsp::heightfield<S, H> &f, double hx, hopbsp::grown_field<S> &out) {
+	const S r = lit<S>(hx) / f.cell[0];
+	hopbsp::grow(f, hopbsp::fit_footprint<S>(r, r), out);
+}
+
+// hop's segment for ours: it is Y up, so our (x, y, z) is its (x, z, y).
+static hop::segment<T> hop_segment(const double a[3], const double b[3]) {
+	hop::segment<T> seg;
+	seg.set_start_end(V(a[0], a[2], a[1]), V(b[0], b[2], b[1]));
+	return seg;
+}
+
 // Rolling hills, steep banks and noise, on the Q16.16 grid so every scalar sees the same
 // ground. Under 256 in magnitude, so a float holds each exactly too.
 struct terrain {
@@ -67,14 +94,8 @@ struct terrain {
 			}
 		d.heights = { hd.data(), W };
 		f.heights = { hf.data(), W };
-		d.width = f.width = W;
-		d.depth = f.depth = D;
-		for (int k = 0; k < 2; ++k) {
-			d.origin[k] = ORIGIN;
-			d.cell[k] = CELL;
-			f.origin[k] = FM::lit(ORIGIN);
-			f.cell[k] = FM::lit(CELL);
-		}
+		frame(d);
+		frame(f);
 	}
 
 	// The game's traceable over the same heights: Y up, so our (x, y, z) is its (x, z, y).
@@ -108,7 +129,7 @@ struct stats {
 		std::sort(v.begin(), v.end());
 		return v[std::min(v.size() - 1, (size_t)(p * v.size()))];
 	}
-	double worst() { return v.empty() ? 0 : *std::max_element(v.begin(), v.end()); }
+	double worst() { return pct(1); }
 	double mean() {
 		double s = 0;
 		for (double x : v) s += x;
@@ -137,12 +158,10 @@ static void point_sweeps_match_hops_raycast() {
 		b[1] = grid(std::clamp(a[1] + uniform(-300, 300), ORIGIN, -ORIGIN));
 		b[2] = grid(t.height(b[0], b[1]) + uniform(-150, 40));
 
-		hopbsp::hull_trace<double> tr = hopbsp::heightfield_sweep(t.d, a, b, 0.0, 0.0);
+		hopbsp::hull_trace<double> tr = hopbsp::heightfield_sweep(t.d, a, b, 0.0, -hopbsp::DIST_EPSILON); // no back-off: the crossing itself
 
 		hop::collision<T> c;
-		hop::segment<T> seg;
-		seg.set_start_end(V(a[0], a[2], a[1]), V(b[0], b[2], b[1]));
-		ht->trace_segment(c, V(), hop::mat3<T>(), seg, hop::default_trace_query);
+		ht->trace_segment(c, V(), hop::mat3<T>(), hop_segment(a, b), hop::default_trace_query);
 		const bool hop_hit = c.time < 1.0;
 
 		if (tr.hit != hop_hit) {
@@ -204,8 +223,8 @@ static void fixed16_matches_double() {
 	// The grown grid too.
 	hopbsp::grown_field<double> gd;
 	hopbsp::grown_field<F> gf;
-	hopbsp::grow(t.d, 16.0, 16.0, gd);
-	hopbsp::grow(t.f, FM::lit(16), FM::lit(16), gf);
+	grow_for(t.d, 16, gd);
+	grow_for(t.f, 16, gf);
 	assert(gd.q == 2 && gf.q == 2 && gd.heights.size() == gf.heights.size());
 	double worst = 0;
 	for (size_t k = 0; k < gd.heights.size(); ++k) worst = std::max(worst, std::fabs(gd.heights[k] - dbl(gf.heights[k])));
@@ -250,7 +269,7 @@ static bool reference_box(const terrain &t, double HX, const double a[3], const 
 static void box_sweeps_over_the_grown_grid(double HX, int want_q, double want_hx) {
 	terrain t;
 	hopbsp::grown_field<double> grown;
-	hopbsp::grow(t.d, HX, HX, grown);
+	grow_for(t.d, HX, grown);
 	assert(grown.q == want_q && grown.hx == want_hx && grown.hy == want_hx);
 	printf("  a %g-unit box: grown for %g on %d points a cell\n", 2 * HX, 2 * grown.hx, grown.q);
 	const auto &g = grown.field;
@@ -263,13 +282,15 @@ static void box_sweeps_over_the_grown_grid(double HX, int want_q, double want_hx
 		box->add_shape(std::make_shared<hop::shape<T>>(bb));
 	}
 
-	// How far the grown surface sits above the exact one: what the box can float by.
+	// How far the grown surface sits above the exact one: what the box can float by. Out to a
+	// box hanging over the edge by all but its last unit, which still stands on the grid.
 	stats above;
 	for (int k = 0; k < 20000; ++k) {
-		double p[2], gh = 0, m = 0;
-		somewhere(p);
-		hopbsp::field_height(g, p[0], p[1], gh);
-		hopbsp::footprint_max(t.d, p[0], p[1], HX, HX, m);
+		double p[2] = { uniform(ORIGIN - HX + 1, -ORIGIN + HX - 1), uniform(ORIGIN - HX + 1, -ORIGIN + HX - 1) };
+		double gh = 0, m = 0;
+		bool ok = hopbsp::field_height(g, p[0], p[1], gh) && hopbsp::footprint_max(t.d, p[0], p[1], HX, HX, m);
+		assert(ok);
+		(void)ok;
 		assert(gh >= m - 1e-9);
 		above.add(gh - m);
 	}
@@ -291,8 +312,8 @@ static void box_sweeps_over_the_grown_grid(double HX, int want_q, double want_hx
 			b[2] = grid(a[2] + uniform(-20, 4));
 		} else if (kind == 1) { // a run into whatever is ahead
 			a[2] = grid(m + HZ + uniform(0.05, 30));
-			b[0] = grid(std::clamp(a[0] + uniform(-200, 200), ORIGIN + HX, -ORIGIN - HX));
-			b[1] = grid(std::clamp(a[1] + uniform(-200, 200), ORIGIN + HX, -ORIGIN - HX));
+			b[0] = grid(a[0] + uniform(-200, 200));
+			b[1] = grid(a[1] + uniform(-200, 200));
 			b[2] = grid(a[2] + uniform(-30, 10));
 		} else { // a fall
 			a[2] = grid(m + HZ + uniform(10, 120));
@@ -303,7 +324,7 @@ static void box_sweeps_over_the_grown_grid(double HX, int want_q, double want_hx
 		b[0] = std::clamp(b[0], ORIGIN + HX, -ORIGIN - HX);
 		b[1] = std::clamp(b[1], ORIGIN + HX, -ORIGIN - HX);
 
-		auto tr = hopbsp::heightfield_sweep(g, a, b, HZ, 0.0);
+		auto tr = hopbsp::heightfield_sweep(g, a, b, HZ, -hopbsp::DIST_EPSILON); // stop on the surface
 		double ref_t = 1;
 		const bool ref = reference_box(t, HX, a, b, ref_t);
 		const double l = len3(a, b);
@@ -326,9 +347,7 @@ static void box_sweeps_over_the_grown_grid(double HX, int want_q, double want_hx
 
 		// hop's triangle path, which the game takes today.
 		hop::collision<T> c;
-		hop::segment<T> seg;
-		seg.set_start_end(V(a[0], a[2], a[1]), V(b[0], b[2], b[1]));
-		ht->trace_solid(&c, 1, box.get(), V(), hop::mat3<T>(), seg, T {}, hop::default_trace_query);
+		ht->trace_solid(&c, 1, box.get(), V(), hop::mat3<T>(), hop_segment(a, b), T {}, hop::default_trace_query);
 		const bool hop_hit = c.time < 1.0;
 		if (hop_hit != ref)
 			++hop_disagree;
@@ -346,7 +365,8 @@ static void box_sweeps_over_the_grown_grid(double HX, int want_q, double want_hx
 	assert(missed == 0);
 	assert(late.worst() < 1e-6);
 	assert(sunk.worst() < 1e-6);
-
+	// And the reference is the box the game sweeps today.
+	assert(hop_disagree <= 2 && hop_err.worst() < 0.05);
 }
 
 // --- the edges of its behaviour -------------------------------------------------------------
@@ -364,7 +384,6 @@ static void flat_ground_cases() {
 		to_f(a, af);
 		to_f(b, bf);
 		auto tf = hopbsp::heightfield_sweep(t.f, af, bf);
-		printf("    fixed16 drop ends %.6f above (DIST_EPSILON %.6f)\n", dbl(tf.endpos[2]), hopbsp::DIST_EPSILON);
 		// A Q16.16 fraction of a 100-unit drop is 0.0015 units a step.
 		assert(tf.hit && dbl(tf.endpos[2]) > 0 && std::fabs(dbl(tf.endpos[2]) - hopbsp::DIST_EPSILON) < 0.002);
 	}
@@ -383,12 +402,24 @@ static void flat_ground_cases() {
 		assert(!tr.hit && !tr.allsolid && tr.exited);
 		assert(std::fabs(tr.exit_fraction - 0.5) < 1e-12 && tr.exit_normal[2] == 1);
 	}
-	// Started below: level is fine, deeper is not.
+	// Started below: level is fine, deeper is not, and either way it never came out.
 	{
 		double a[3] = { 0, 0, -10 }, b[3] = { 100, 40, -10 }, c[3] = { 10, 0, -20 };
-		assert(!hopbsp::heightfield_sweep(t.d, a, b).hit);
+		auto level = hopbsp::heightfield_sweep(t.d, a, b);
+		assert(!level.hit && level.allsolid && !level.exited);
 		auto tr = hopbsp::heightfield_sweep(t.d, a, c);
-		assert(tr.hit && tr.fraction == 0);
+		assert(tr.hit && tr.fraction == 0 && tr.allsolid);
+	}
+	// Out of the ground, a sweep that started below it stops at the next rise, not only once
+	// it is deeper than it started.
+	{
+		terrain w(true);
+		for (int j = 0; j < D; ++j)
+			for (int i = 20; i <= 22; ++i) w.hd[j * W + i] = 50; // a wall from x = 96 to 128
+		double a[3] = { ORIGIN + 5 * CELL, 0, -5 }, b[3] = { ORIGIN + 25 * CELL, 0, 10 };
+		auto tr = hopbsp::heightfield_sweep(w.d, a, b);
+		assert(tr.exited && tr.hit && !tr.allsolid);
+		assert(tr.endpos[0] > 96 && tr.endpos[0] < 128 && tr.normal[0] < 0);
 	}
 	// Off the grid there is no ground; coming onto it, there is.
 	{
@@ -420,10 +451,14 @@ static void footprints_fit() {
 	// fixed16 rounds up the same way.
 	auto f = hopbsp::fit_footprint<F>(FM::lit(0.375), FM::lit(0.375));
 	assert(f.q == 2 && f.ru.raw == FM::lit(0.5).raw && f.rv.raw == FM::lit(0.5).raw);
+	// A divide that rounded a hair over half a cell is still half a cell, in fixed16 too.
+	f = hopbsp::fit_footprint<F>(F::from_raw(32768 + 2), F::from_raw(32768 + 2));
+	assert(f.q == 2 && f.ru.raw == FM::lit(0.5).raw);
 	printf("  footprints fit ok\n");
 }
 
-// Heights read as steps in place give what the same heights as an array give.
+// Heights read as steps in place give what the same heights as an array give, and a field
+// that knows its top gives what one that does not gives.
 static void stepped_heights_match_dense() {
 	std::vector<uint8_t> steps;
 	std::vector<F> dense;
@@ -436,31 +471,29 @@ static void stepped_heights_match_dense() {
 	hopbsp::heightfield<F> d;
 	s.heights = { steps.data(), W, base, step };
 	d.heights = { dense.data(), W };
-	s.width = d.width = W;
-	s.depth = d.depth = D;
-	for (int k = 0; k < 2; ++k) {
-		s.origin[k] = d.origin[k] = FM::lit(ORIGIN);
-		s.cell[k] = d.cell[k] = FM::lit(CELL);
-	}
+	frame(s);
+	frame(d);
+	// Told its top, a field gives the same answers, sooner: d is not told.
+	s.top = *std::max_element(dense.begin(), dense.end());
 	for (int k = 0; k < 500; ++k) {
 		double a[3], b[3];
 		somewhere(a);
 		somewhere(b);
-		a[2] = uniform(100, 250);
-		b[2] = uniform(-150, 100);
+		a[2] = uniform(100, 300); // the top is under 200 + 36: some sweeps pass over it all
+		b[2] = uniform(-150, 300);
 		F af[3], bf[3];
 		to_f(a, af);
 		to_f(b, bf);
 		auto ts = hopbsp::heightfield_sweep(s, af, bf, FM::lit(36));
 		auto td = hopbsp::heightfield_sweep(d, af, bf, FM::lit(36));
-		assert(ts.hit == td.hit && ts.fraction.raw == td.fraction.raw);
+		assert(ts.hit == td.hit && ts.allsolid == td.allsolid && ts.fraction.raw == td.fraction.raw);
 		for (int i = 0; i < 3; ++i) assert(ts.endpos[i].raw == td.endpos[i].raw && ts.normal[i].raw == td.normal[i].raw);
 	}
 	hopbsp::grown_field<F> gs, gd;
-	hopbsp::grow(s, FM::lit(16), FM::lit(16), gs);
-	hopbsp::grow(d, FM::lit(16), FM::lit(16), gd);
+	grow_for(s, 16, gs);
+	grow_for(d, 16, gd);
 	for (size_t k = 0; k < gs.heights.size(); ++k) assert(gs.heights[k].raw == gd.heights[k].raw);
-	printf("  stepped heights match dense ones bit for bit\n");
+	printf("  stepped heights, and a known top, change nothing\n");
 }
 
 int main() {

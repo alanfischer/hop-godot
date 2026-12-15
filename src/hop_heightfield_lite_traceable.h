@@ -45,8 +45,9 @@ public:
 
 	bool liquid_at(const F u[3]) const { return u[2] < water_; }
 
-	void trace(lite_hit & result, const lite_move<UnitsPerMetre> & m) {
-		trace_ground(result, grids_.grid(m.hull), m.a, m.b, m.d, m.e[2].raw);
+	// Into a cleared hit; true if the move started inside and the hit is the way out.
+	bool trace(hop::lite::trace_hit<F> & result, const lite_move<UnitsPerMetre> & m) {
+		return trace_ground(result, grids_.grid(m.hull), m.a, m.b, m.d, m.e[2].raw);
 	}
 
 	void get_bound(hop::aa_box<F> & result) override { result = bound_; }
@@ -54,9 +55,8 @@ public:
 		trace_solid(result, hop::lite::collider<F> {}, seg);
 	}
 	void trace_solid(hop::lite::trace_hit<F> & result, const hop::lite::collider<F> & c, const hop::segment<F> & seg) override {
-		lite_hit r;
-		trace(r, lite_move<UnitsPerMetre>(c, seg));
-		result = r;
+		result = hop::lite::trace_hit<F> {};
+		trace(result, lite_move<UnitsPerMetre>(c, seg));
 	}
 
 	// Q16 map units: the surface's height under (x, y), and its slope (rise per unit, Q16) along x
@@ -87,8 +87,8 @@ private:
 
 	// The ground: the centre over its hull's grid, `below` (Q16 units) under it. Its sweep stops
 	// DIST_EPSILON clear of the surface; one that starts under it stops where it would sink
-	// further.
-	void trace_ground(lite_hit & result, const field_t & f, const F a[3], const F b[3],
+	// further. True if it started under it, moving further in.
+	bool trace_ground(hop::lite::trace_hit<F> & result, const field_t & f, const F a[3], const F b[3],
 	                  const F d[3], int32_t below) {
 		int32_t dx, dy;
 		const int32_t clear = a[2].raw - below - height(f, a[0].raw, a[1].raw, &dx, &dy);
@@ -106,7 +106,7 @@ private:
 			const F m[3] = { F::from_raw(-dx), F::from_raw(-dy), F::from_int(1) };
 			if (lite_into(d, m) >= -along_slop) {
 				sweep_ground(result, f, a, b, d, below - (ground_skin - clear));
-				return;
+				return false;
 			}
 		}
 		if (clear < 0) {
@@ -117,14 +117,14 @@ private:
 			result.normal = { n[0], n[1], n[2] };
 			result.depth = U::to_metres(F::from_raw(-clear) * n[2]); // the rise, along the normal
 			result.user_id = user_id;
-			result.inside = true;
-			return;
+			return true;
 		}
 		sweep_ground(result, f, a, b, d, below);
+		return false;
 	}
 
 	// The ground's sweep, from feet `below` (Q16 units) under a: into result, if it comes first.
-	void sweep_ground(lite_hit & result, const field_t & f, const F a[3], const F b[3],
+	void sweep_ground(hop::lite::trace_hit<F> & result, const field_t & f, const F a[3], const F b[3],
 	                  const F d[3], int32_t below) {
 		const hull_trace<F> g = heightfield_sweep(f, a, b, F::from_raw(below));
 		// Both at once: the one the move goes into harder (lite_level's rule).

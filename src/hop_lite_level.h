@@ -19,6 +19,18 @@
 
 #include <hop/lite.h>
 
+// Inline everything a function calls: bsp_lite_traceable::trace_map, so the hull walk runs inlined
+// there, with the sweep's parameters as constants. On ARM (the GBA) only, where the walk called out
+// of line cost a body's tick 9%; on a PC it is worth a percent, and a sanitizer build of it takes
+// minutes. Define it first to choose.
+#ifndef HOPBSP_LITE_FLATTEN
+#if defined(__GNUC__) && defined(__arm__)
+#define HOPBSP_LITE_FLATTEN __attribute__((flatten))
+#else
+#define HOPBSP_LITE_FLATTEN
+#endif
+#endif
+
 namespace hopbsp {
 
 using lite_scalar = hop::fixed16;
@@ -57,11 +69,6 @@ inline int lite_hull_for_size(lite_scalar sx, lite_scalar sz) {
 // HULL_SIZES's half extents, in integers: that table is doubles.
 inline constexpr int lite_hull_half[4][3] = { { 0, 0, 0 }, { 16, 16, 36 }, { 32, 32, 32 }, { 16, 16, 18 } };
 
-// A hit, and whether the move started inside and this is the way out.
-struct lite_hit : hop::lite::trace_hit<lite_scalar> {
-	bool inside = false;
-};
-
 // A move in map units: the collider's box e (half extents, to 1/256 unit) moving from a to b,
 // its centre; d = b - a. The box is rounded because, read from metres, a box is a hair off its
 // units (a player's 36 is 35.9998): hull 1 would then start that hair off GoldSrc's, and a
@@ -90,7 +97,8 @@ inline lite_scalar lite_into(const lite_scalar d[3], const lite_scalar n[3]) { r
 // Two traceables as one, for a world (which takes one): First, then Second (null for none), the
 // earlier hit. Each is a traceable here with
 //
-//   void trace(lite_hit &, const lite_move<UnitsPerMetre> &)
+//   // Into a cleared hit; true if the move started inside and the hit is the way out.
+//   bool trace(hop::lite::trace_hit<lite_scalar> &, const lite_move<UnitsPerMetre> &)
 //   bool liquid_at(const lite_scalar u[3]) const     // u in map units
 //
 // - First sunk in (a hit at time 0 with depth): that, and Second isn't traced.
@@ -121,18 +129,18 @@ public:
 	void trace_solid(hop::lite::trace_hit<F> & result, const hop::lite::collider<F> & c, const hop::segment<F> & seg) override {
 		++traces;
 		const lite_move<UnitsPerMetre> m(c, seg);
-		lite_hit r;
-		first_->trace(r, m);
-		if (second_ && !(r.hit && r.time == F {} && r.depth > F {})) {
-			lite_hit s;
-			second_->trace(s, m);
-			const F rn[3] = { r.normal.x, r.normal.y, r.normal.z };
+		// First's straight into the world's hit: a copy a trace is a few percent of one on the GBA.
+		result = hop::lite::trace_hit<F> {};
+		first_->trace(result, m);
+		if (second_ && !(result.hit && result.time == F {} && result.depth > F {})) {
+			hop::lite::trace_hit<F> s;
+			const bool inside = second_->trace(s, m);
+			const F rn[3] = { result.normal.x, result.normal.y, result.normal.z };
 			const F sn[3] = { s.normal.x, s.normal.y, s.normal.z };
-			if (s.inside ||
-			    (s.hit && (!r.hit || s.time < r.time || (s.time == r.time && lite_into(m.d, sn) < lite_into(m.d, rn)))))
-				r = s;
+			if (inside || (s.hit && (!result.hit || s.time < result.time ||
+			                         (s.time == result.time && lite_into(m.d, sn) < lite_into(m.d, rn)))))
+				result = s;
 		}
-		result = r;
 	}
 
 private:

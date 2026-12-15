@@ -46,16 +46,18 @@ public:
 		return c <= hop_bsp::CONTENTS_WATER && c >= hop_bsp::CONTENTS_LAVA;
 	}
 
-	void trace(lite_hit & result, const lite_move<UnitsPerMetre> & m) { trace_map(result, m.a, m.b, m.d, m.e); }
+	// Into a cleared hit; true if the move started inside and the hit is the way out.
+	bool trace(hop::lite::trace_hit<F> & result, const lite_move<UnitsPerMetre> & m) {
+		return trace_map(result, m.a, m.b, m.d, m.e);
+	}
 
 	void get_bound(hop::aa_box<F> & result) override { result = bound_; }
 	void trace_segment(hop::lite::trace_hit<F> & result, const hop::segment<F> & seg) override {
 		trace_solid(result, hop::lite::collider<F> {}, seg);
 	}
 	void trace_solid(hop::lite::trace_hit<F> & result, const hop::lite::collider<F> & c, const hop::segment<F> & seg) override {
-		lite_hit r;
-		trace(r, lite_move<UnitsPerMetre>(c, seg));
-		result = r;
+		result = hop::lite::trace_hit<F> {};
+		trace(result, lite_move<UnitsPerMetre>(c, seg));
 	}
 
 private:
@@ -74,8 +76,13 @@ private:
 		}
 	}
 
-	// The BSP: the box e moving from a to b (its centre; d = b - a), on its hull.
-	void trace_map(lite_hit & result, const F a0[3], const F b0[3], const F d[3], const F e[3]) {
+	// The BSP: the box e moving from a to b (its centre; d = b - a), on its hull. True if it
+	// started inside.
+	//
+	// Flattened on ARM (HOPBSP_LITE_FLATTEN), so the hull walk is inlined here, its loop over the
+	// nodes with the sweep's parameters as constants. Called out of line, the walk read them from
+	// memory at every node, and on the GBA a body's tick took 9% longer and the player's 4%.
+	HOPBSP_LITE_FLATTEN bool trace_map(hop::lite::trace_hit<F> & result, const F a0[3], const F b0[3], const F d[3], const F e[3]) {
 		// Hull 0 is expanded by the box as it is walked; a sized hull has its box in its tree,
 		// and is traced from the point that puts the mover's low corner on the hull's. extent:
 		// the box the hull behaves as, for a push-out.
@@ -134,9 +141,13 @@ private:
 		if (tr.allsolid || tr.exited) {
 			// Started inside: which way out, and how far.
 			inside(result, h, a, half, extent);
-		} else if (sunk && !tr.hit) {
+			return true;
+		}
+		if (sunk && !tr.hit) {
 			inside(result, h, sunk_at, half, extent);
-		} else if (tr.hit) {
+			return true;
+		}
+		if (tr.hit) {
 			result.hit = true;
 			result.time = tr.fraction;
 			result.normal = { tr.normal[0], tr.normal[1], tr.normal[2] };
@@ -144,6 +155,7 @@ private:
 			if (has_box && tr.fraction == F {})
 				result.depth = U::to_metres(box_depth(h, a, tr.normal, half));
 		}
+		return false;
 	}
 
 	// How far a box touching a surface at the start of its sweep is into it. Hull 0's sweep
@@ -163,11 +175,10 @@ private:
 	// A start inside the hull: hop-godot's answer (hull_push_out), the traced point's way out,
 	// plus, on hull 0, how far the box reaches past it along that way (half is zero on a sized
 	// hull: its tree has the box in it).
-	void inside(lite_hit & result, const hull<F> & h, const F p[3], const F half[3], const F extent[3]) {
+	void inside(hop::lite::trace_hit<F> & result, const hull<F> & h, const F p[3], const F half[3], const F extent[3]) {
 		result.hit = true;
 		result.time = F {};
 		result.user_id = user_id;
-		result.inside = true;
 		F n[3], depth {};
 		if (hull_push_out(h, h.root, p, BLOCK_SOLID, extent, n, depth)) {
 			result.normal = { n[0], n[1], n[2] };

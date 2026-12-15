@@ -5,8 +5,8 @@
 //   - fixed16 against double, on inputs on the Q16.16 grid, as test_bsp_hull_fixed does;
 //   - a box swept as a point over the grown grid against an exact reference: the first time
 //     its bottom goes below the highest ground under its footprint, found by brute force;
-//   - the same box sweeps against hop's trace_solid with a box, the triangle path the
-//     game falls back to.
+//   - the same box sweeps against hop's trace_solid with a box, the triangle path the game
+//     takes today, and still takes for a heightfield with no grids grown.
 //
 // Units are GoldSrc's: 32-unit cells, a 32 x 32 x 72 player box.
 
@@ -204,9 +204,9 @@ static void fixed16_matches_double() {
 	// The grown grid too.
 	hopbsp::grown_field<double> gd;
 	hopbsp::grown_field<F> gf;
-	bool ok = hopbsp::grow(t.d, 16.0, 16.0, gd) && hopbsp::grow(t.f, FM::lit(16), FM::lit(16), gf);
-	assert(ok && gd.q == 2 && gf.q == 2 && gd.heights.size() == gf.heights.size());
-	(void)ok;
+	hopbsp::grow(t.d, 16.0, 16.0, gd);
+	hopbsp::grow(t.f, FM::lit(16), FM::lit(16), gf);
+	assert(gd.q == 2 && gf.q == 2 && gd.heights.size() == gf.heights.size());
 	double worst = 0;
 	for (size_t k = 0; k < gd.heights.size(); ++k) worst = std::max(worst, std::fabs(gd.heights[k] - dbl(gf.heights[k])));
 	printf("  grown grid, fixed16 vs double: worst %.2g units\n", worst);
@@ -215,11 +215,11 @@ static void fixed16_matches_double() {
 
 // --- a box is a point over the grown grid ---------------------------------------------------
 
-static constexpr double HX = 16, HZ = 36; // hull 1
+static constexpr double HZ = 36; // hull 1's half height
 
 // The exact answer by brute force: the first t at which the box's bottom is below the
 // highest ground under its footprint.
-static bool reference_box(const terrain &t, const double a[3], const double b[3], double &hit_t) {
+static bool reference_box(const terrain &t, double HX, const double a[3], const double b[3], double &hit_t) {
 	auto clear = [&](double s) {
 		const double x = a[0] + (b[0] - a[0]) * s, y = a[1] + (b[1] - a[1]) * s, z = a[2] + (b[2] - a[2]) * s;
 		double m = 0;
@@ -246,12 +246,13 @@ static bool reference_box(const terrain &t, const double a[3], const double b[3]
 	return false;
 }
 
-static void box_sweeps_over_the_grown_grid() {
+// HX is the box's half width; the grid is grown for it, or for the footprint it rounds up to.
+static void box_sweeps_over_the_grown_grid(double HX, int want_q, double want_hx) {
 	terrain t;
 	hopbsp::grown_field<double> grown;
-	bool ok = hopbsp::grow(t.d, HX, HX, grown);
-	assert(ok && grown.q == 2); // 16 of a 32-unit cell: half-cell points
-	(void)ok;
+	hopbsp::grow(t.d, HX, HX, grown);
+	assert(grown.q == want_q && grown.hx == want_hx && grown.hy == want_hx);
+	printf("  a %g-unit box: grown for %g on %d points a cell\n", 2 * HX, 2 * grown.hx, grown.q);
 	const auto &g = grown.field;
 	auto ht = t.traceable();
 	std::shared_ptr<hop::solid<T>> box = std::make_shared<hop::solid<T>>();
@@ -272,7 +273,7 @@ static void box_sweeps_over_the_grown_grid() {
 		assert(gh >= m - 1e-9);
 		above.add(gh - m);
 	}
-	printf("  grown surface above the exact one: mean %.2g, p90 %.2g, p99 %.2g, worst %.2g units; never below\n",
+	printf("    grown surface above the exact one: mean %.2g, p90 %.2g, p99 %.2g, worst %.2g units; never below\n",
 	       above.mean(), above.pct(0.9), above.pct(0.99), above.worst());
 
 	int n = 3000, hits = 0, missed = 0, extra = 0, hop_disagree = 0;
@@ -304,7 +305,7 @@ static void box_sweeps_over_the_grown_grid() {
 
 		auto tr = hopbsp::heightfield_sweep(g, a, b, HZ, 0.0);
 		double ref_t = 1;
-		const bool ref = reference_box(t, a, b, ref_t);
+		const bool ref = reference_box(t, HX, a, b, ref_t);
 		const double l = len3(a, b);
 
 		// The box at the end, against the true ground: how far it is sunk into it.
@@ -323,7 +324,7 @@ static void box_sweeps_over_the_grown_grid() {
 			early.add(std::max(0.0, (ref_t - tr.fraction) * l));
 		}
 
-		// hop's triangle path, which the game falls back to.
+		// hop's triangle path, which the game takes today.
 		hop::collision<T> c;
 		hop::segment<T> seg;
 		seg.set_start_end(V(a[0], a[2], a[1]), V(b[0], b[2], b[1]));
@@ -334,22 +335,18 @@ static void box_sweeps_over_the_grown_grid() {
 		else if (hop_hit)
 			hop_err.add(std::fabs(c.time - ref_t) * l);
 	}
-	printf("  box sweeps over the grown grid: %d of %d hit as the exact box does; %d missed, %d stopped where it would not\n",
+	printf("    box sweeps: %d of %d hit as the exact box does; %d missed, %d stopped where it would not\n",
 	       hits, n, missed, extra);
 	printf("    stops early: mean %.2g, p90 %.2g, p99 %.2g, worst %.2g units; later than exact: worst %.2g\n",
 	       early.mean(), early.pct(0.9), early.pct(0.99), early.worst(), late.worst());
 	printf("    sunk into the true ground at the end: worst %.2g units\n", sunk.worst());
-	printf("  hop's trace_solid with the box: %d disagree with the exact box; error p99 %.2g, worst %.2g units\n",
+	printf("    hop's trace_solid with the box: %d disagree with the exact box; error p99 %.2g, worst %.2g units\n",
 	       hop_disagree, hop_err.pct(0.99), hop_err.worst());
 	// Never into the ground: the grown surface is never below the exact one.
 	assert(missed == 0);
 	assert(late.worst() < 1e-6);
 	assert(sunk.worst() < 1e-6);
 
-	// A footprint no grid up to 4 points a cell fits is not grown: 12 of 32 needs 8.
-	hopbsp::grown_field<double> none;
-	assert(!hopbsp::grow(t.d, 12.0, 12.0, none));
-	assert(hopbsp::grow_subdivisions<double>(1.0, 1.0) == 1 && hopbsp::grow_subdivisions<double>(0.75, 0.25) == 4);
 }
 
 // --- the edges of its behaviour -------------------------------------------------------------
@@ -404,6 +401,28 @@ static void flat_ground_cases() {
 	printf("  flat ground cases ok\n");
 }
 
+// Every footprint gets a grid: exactly where some q up to max_q fits it, else rounded up.
+static void footprints_fit() {
+	auto fit = [](double ru, double rv, int max_q = 4, int min_q = 1) {
+		return hopbsp::fit_footprint<double>(ru, rv, max_q, min_q);
+	};
+	auto is = [](hopbsp::field_fit<double> f, int q, double ru, double rv) {
+		return f.q == q && std::fabs(f.ru - ru) < 1e-12 && std::fabs(f.rv - rv) < 1e-12;
+	};
+	assert(is(fit(0.5, 0.5), 2, 0.5, 0.5));
+	assert(is(fit(1, 1), 1, 1, 1));
+	assert(is(fit(0, 0), 1, 0, 0));          // a point: the source grid as it is
+	assert(is(fit(0.75, 0.25), 4, 0.75, 0.25));
+	assert(is(fit(0.375, 0.375), 2, 0.5, 0.5));       // needs 8: rounded up on 2, the fewest points
+	assert(is(fit(0.375, 0.375, 8), 8, 0.375, 0.375)); // allowed 8, it fits
+	assert(is(fit(0.4 / 0.8, 0.4 / 0.8), 2, 0.5, 0.5)); // metres, rounding and all
+	assert(is(fit(0.5, 0.5, 4, 4), 4, 0.5, 0.5));    // finer than it needs, when asked
+	// fixed16 rounds up the same way.
+	auto f = hopbsp::fit_footprint<F>(FM::lit(0.375), FM::lit(0.375));
+	assert(f.q == 2 && f.ru.raw == FM::lit(0.5).raw && f.rv.raw == FM::lit(0.5).raw);
+	printf("  footprints fit ok\n");
+}
+
 // Heights read as steps in place give what the same heights as an array give.
 static void stepped_heights_match_dense() {
 	std::vector<uint8_t> steps;
@@ -438,9 +457,8 @@ static void stepped_heights_match_dense() {
 		for (int i = 0; i < 3; ++i) assert(ts.endpos[i].raw == td.endpos[i].raw && ts.normal[i].raw == td.normal[i].raw);
 	}
 	hopbsp::grown_field<F> gs, gd;
-	bool ok = hopbsp::grow(s, FM::lit(16), FM::lit(16), gs) && hopbsp::grow(d, FM::lit(16), FM::lit(16), gd);
-	assert(ok);
-	(void)ok;
+	hopbsp::grow(s, FM::lit(16), FM::lit(16), gs);
+	hopbsp::grow(d, FM::lit(16), FM::lit(16), gd);
 	for (size_t k = 0; k < gs.heights.size(); ++k) assert(gs.heights[k].raw == gd.heights[k].raw);
 	printf("  stepped heights match dense ones bit for bit\n");
 }
@@ -451,7 +469,10 @@ int main() {
 	flat_ground_cases();
 	point_sweeps_match_hops_raycast();
 	fixed16_matches_double();
-	box_sweeps_over_the_grown_grid();
+	footprints_fit();
+	box_sweeps_over_the_grown_grid(16, 2, 16); // hull 1 and 3's: half a cell, fits exactly
+	box_sweeps_over_the_grown_grid(32, 1, 32); // hull 2's: a whole cell, on the source grid
+	box_sweeps_over_the_grown_grid(12, 2, 16); // a darkling's 24: grown as 32
 	stepped_heights_match_dense();
 	printf("all ok\n");
 	return 0;

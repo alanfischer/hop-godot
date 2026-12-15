@@ -19,11 +19,11 @@
 // box's sweep is its bottom centre's sweep against the grown grid: a cell walk, as a hull
 // trace is a tree walk.
 //
-// The grown grid is finer than the source when the footprint needs it (grow_subdivisions:
+// The grown grid is finer than the source when the footprint needs it (fit_footprint:
 // half-cell points for a 32-unit box on 32-unit cells), so that between its points the grown
 // surface can sit above the exact one but never below it: a box can stop a little early,
-// where two slopes meet in a valley, but never sinks into the ground. A footprint that no
-// fine enough grid fits is not grown, and its box takes hop's triangle path.
+// where two slopes meet in a valley, but never sinks into the ground. Every footprint gets a
+// grid, as every box gets a hull: one no fine enough grid fits is grown a little wider.
 // test_heightfield_hull measures both.
 //
 // The frame is GoldSrc's: x and y across the grid, z up. Point (i, j) is at
@@ -44,6 +44,9 @@ template <typename S> struct field_math;
 template <> struct field_math<double> {
 	static double from_int(int i) { return i; }
 	static int floor(double x) { return static_cast<int>(std::floor(x)); }
+	// Rounded up, with a hair of slack: a footprint of 0.4 m on 0.8 m cells is half a cell,
+	// even if the divide that gave it left it a rounding over.
+	static int ceil_steps(double x) { return static_cast<int>(std::ceil(x - 1e-9)); }
 	static double half(double x) { return x * 0.5; }
 };
 
@@ -51,6 +54,7 @@ template <> struct field_math<hop::fixed16> {
 	using S = hop::fixed16;
 	static S from_int(int i) { return S::from_int(i); }
 	static int floor(S x) { return x.raw >> 16; }
+	static int ceil_steps(S x) { return -floor(-x); }
 	static S half(S x) { return S::from_raw(x.raw >> 1); }
 };
 
@@ -361,28 +365,49 @@ inline bool footprint_max(const heightfield<S, H> &f, same_t<S> x, same_t<S> y, 
 	return true;
 }
 
-// How finely a grid must be grown for a footprint of half extents (ru, rv), in cells: the
-// fewest points a cell, q, that put ru and rv on the grown grid's lines (q * ru and q * rv
-// whole). 0 if no q up to max_q does. min_q asks for a finer grid than the footprint needs:
-// it floats a box less over valleys, for q^2 times the memory.
+// The grid a footprint of half extents (ru, rv), in cells, is grown on: q points a cell, and
+// the footprint it is grown for, (ru, rv) rounded up to whole steps of 1/q.
 //
-// Why it matters. The grown surface is the highest of a set of pieces: the ground under each
+// Why whole steps. The grown surface is the highest of a set of pieces: the ground under each
 // of the footprint's corners, along each of its edges, and each grid point while it is under
 // the footprint. Each piece is linear between the lines x = k +- ru, y = k +- rv and the
-// diagonals x - y = k +- ru +- rv, in cells. With q chosen so, those all lie on the
-// grown grid's lines and diagonals, so on each of its triangles the surface is a maximum of
-// linear pieces: convex. Linear between its exact corners, the grown grid then never sits
-// below it. A box swept over it can stop a little early (where two pieces cross inside a
-// triangle) but never sinks into the ground. Grown at the original points only, a 32-unit box
+// diagonals x - y = k +- ru +- rv, in cells. With the footprint a whole number of steps, those
+// all lie on the grown grid's lines and diagonals, so on each of its triangles the surface is
+// a maximum of linear pieces: convex. Linear between its exact corners, the grown grid then
+// never sits below it. A box swept over it can stop a little early (where two slopes meet in
+// a valley) but never sinks into the ground. Grown at the original points only, a 32-unit box
 // on 32-unit cells sank 24 units into a sharp ridge in test_heightfield_hull.
-template <typename S> inline int grow_subdivisions(same_t<S> ru, same_t<S> rv, int max_q = 4, int min_q = 1) {
-	auto whole = [](S x) {
-		if constexpr (std::is_same_v<S, double>) return std::fabs(x - std::round(x)) < 1e-9;
-		else return (x.raw & 0xFFFF) == 0;
-	};
-	for (int q = min_q < 1 ? 1 : min_q; q <= max_q; ++q)
-		if (whole(ru * q) && whole(rv * q)) return q;
-	return 0;
+//
+// Every footprint gets a grid, as every box gets a hull in GoldSrc. One that no q up to max_q
+// fits exactly is grown a little wider, on the q that widens it least (the fewest points on a
+// tie): a 24-unit box on 32-unit cells is grown as 32. Rounding up, not to the nearest, keeps
+// the never-sinks promise; the box floats over the ground by its extra reach at most. A
+// larger max_q fits more footprints exactly, for q^2 times the memory, and min_q asks for a
+// finer grid than the footprint needs, which floats a box less over valleys.
+template <typename S> struct field_fit {
+	int q = 1;
+	S ru {}, rv {}; // the footprint grown for, in cells: at least the one asked for
+};
+
+template <typename S>
+inline field_fit<S> fit_footprint(same_t<S> ru, same_t<S> rv, int max_q = 4, int min_q = 1) {
+	using FM = field_math<S>;
+	// Up to whole steps of 1/q: ceil(r q) / q.
+	auto up = [](S r, int q) { return FM::from_int(FM::ceil_steps(r * q)) / q; };
+	field_fit<S> best;
+	bool any = false;
+	if (min_q < 1) min_q = 1;
+	if (max_q < min_q) max_q = min_q;
+	for (int q = min_q; q <= max_q; ++q) {
+		const S u = up(ru, q), v = up(rv, q);
+		if (!any || (u - ru) + (v - rv) < (best.ru - ru) + (best.rv - rv)) {
+			best.q = q;
+			best.ru = u;
+			best.rv = v;
+			any = true;
+		}
+	}
+	return best;
 }
 
 // A grid grown by a box's footprint: its own heights and the field over them.
@@ -390,6 +415,7 @@ template <typename S> struct grown_field {
 	std::vector<S> heights;
 	heightfield<S> field; // over heights: q points a source cell
 	int q = 0;
+	S hx {}, hy {}; // the footprint it was grown for: at least the one asked for
 
 	grown_field() = default;
 	grown_field(const grown_field &) = delete;
@@ -401,18 +427,22 @@ template <typename S> struct grown_field {
 // The grid grown by a box of half extents (hx, hy): at each point of a grid q times as fine,
 // the highest ground under the box centred there (rect_max). Sweeping a box's centre over it,
 // with `below` the box's half height, sweeps the box against the ground. One grown grid serves
-// every box with that footprint, whatever its height. False, and nothing grown, if no q up to
-// max_q fits the footprint (grow_subdivisions): such a box takes the triangle path.
+// every box with that footprint, whatever its height. The footprint is rounded up to one the
+// grid fits (fit_footprint); `hx` and `hy` in the result are what it was grown for.
 template <typename S, typename H>
-inline bool grow(const heightfield<S, H> &f, same_t<S> hx, same_t<S> hy, grown_field<S> &out, int max_q = 4,
+inline void grow(const heightfield<S, H> &f, same_t<S> hx, same_t<S> hy, grown_field<S> &out, int max_q = 4,
                  int min_q = 1) {
 	using FM = field_math<S>;
-	if (!f.valid()) return false;
-	const S ru = hx / f.cell[0], rv = hy / f.cell[1];
-	const int q = grow_subdivisions<S>(ru, rv, max_q, min_q);
-	if (q == 0) return false;
+	out.heights.clear();
+	out.field = heightfield<S> {};
+	if (!f.valid()) return;
+	const field_fit<S> fit = fit_footprint<S>(hx / f.cell[0], hy / f.cell[1], max_q, min_q);
+	const int q = fit.q;
+	const S ru = fit.ru, rv = fit.rv;
 	const int gw = (f.width - 1) * q + 1, gd = (f.depth - 1) * q + 1;
 	out.q = q;
+	out.hx = ru * f.cell[0];
+	out.hy = rv * f.cell[1];
 	out.heights.assign(static_cast<size_t>(gw) * gd, S {});
 	const S zero {};
 	const S U = FM::from_int(f.width - 1), V = FM::from_int(f.depth - 1);
@@ -432,7 +462,6 @@ inline bool grow(const heightfield<S, H> &f, same_t<S> hx, same_t<S> hy, grown_f
 		out.field.origin[k] = f.origin[k];
 		out.field.cell[k] = f.cell[k] / q;
 	}
-	return true;
 }
 
 } // namespace hopbsp

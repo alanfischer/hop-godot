@@ -11,14 +11,15 @@ void HopBodyData::create_hop_solid() {
 		hop_solid->set_mass(to_hop_scalar(mass));
 	}
 
-	hop_solid->set_coefficient_of_restitution(to_hop_scalar(bounce));
+	hop::material<hop_scalar> m = hop_solid->get_material();
+	m.restitution = to_hop_scalar(bounce);
 	// Godot combines a contact's two bounce values with max, not hop's default
 	// average. Level geometry carries no PhysicsMaterial (bounce 0), so averaging
 	// halved every bouncy body against the world: a 0.75 ball bounced at 0.375 and
 	// was flat after one hop.
-	hop_solid->set_restitution_combine(hop::restitution_combine::maximum);
-	hop_solid->set_coefficient_of_static_friction(to_hop_scalar(friction));
-	hop_solid->set_coefficient_of_dynamic_friction(to_hop_scalar(friction));
+	m.combine = hop::restitution_combine::maximum;
+	m.static_friction = m.dynamic_friction = to_hop_scalar(friction);
+	hop_solid->set_material(m);
 	if (is_static_or_kinematic()) {
 		hop_solid->set_coefficient_of_gravity(scalar_from_int<hop_scalar>(0));
 	} else {
@@ -66,9 +67,10 @@ void HopBodyData::sync_to_hop() {
 		hop_solid->set_velocity(to_hop(linear_velocity));
 	}
 
-	hop_solid->set_coefficient_of_restitution(to_hop_scalar(bounce));
-	hop_solid->set_coefficient_of_static_friction(to_hop_scalar(friction));
-	hop_solid->set_coefficient_of_dynamic_friction(to_hop_scalar(friction));
+	hop::material<hop_scalar> m = hop_solid->get_material();
+	m.restitution = to_hop_scalar(bounce);
+	m.static_friction = m.dynamic_friction = to_hop_scalar(friction);
+	hop_solid->set_material(m);
 	if (is_static_or_kinematic()) {
 		hop_solid->set_coefficient_of_gravity(scalar_from_int<hop_scalar>(0));
 	} else {

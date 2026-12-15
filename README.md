@@ -155,8 +155,6 @@ console port (Wanderyn's GBA build) runs its bodies and players against.
 
 Positions are metres to `hop::lite` and map units inside. A move that starts a hair inside
 one (a player stood in a wall's face) still meets what is ahead of it: the floor under it.
-These need a hop whose `hop/lite.h` has `lite::traceable`, which `extern/hop`'s pin
-predates; `tests/test_lite_level.cpp` builds against one given as `-DHOP_LITE_INCLUDE=`.
 
 ## Project Structure
 
@@ -189,12 +187,6 @@ godot --headless --path test-project -s res://tests/run_tests.gd
 
 Both exit non-zero on failure.
 
-The hop::lite level's test needs a hop with `lite::traceable` (hop's main), and is skipped
-without one:
-
-```bash
-cmake -S tests -B tests/build -DHOP_LITE_INCLUDE=/path/to/hop/include
-```
 
 ## Status
 

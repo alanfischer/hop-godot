@@ -517,7 +517,10 @@ bool HopDirectSpaceState::_cast_motion(const RID &p_shape_rid, const Transform3D
 			if (is_body_excluded_from_query(area->self_rid)) continue;
 
 			hop::collision<hop_scalar> col;
-			space->simulator->test_solid(col, temp_solid.get(), seg, cand[i], to_hop_scalar(p_margin));
+			// With a margin: hop::test_solid itself, the simulator's own wrapper takes none.
+			const auto &cfg = space->simulator->get_config();
+			hop::test_solid(col, temp_solid.get(), seg, cand[i], cfg.epsilon, to_hop_scalar(p_margin),
+					cfg.accurate_narrowphase);
 			if (to_godot_float(col.time) >= to_godot_float(result.time)) continue;
 			if (!UtilityFunctions::is_instance_id_valid((int64_t)area->object_instance_id)) continue;
 
@@ -607,8 +610,11 @@ bool HopDirectSpaceState::for_each_overlap(const RID &p_shape_rid, const Transfo
 	auto emit = [&](hop::solid<hop_scalar> *other, const RID &rid, uint64_t oid,
 	                HopBodyData *body, bool &keep_going) -> bool {
 		hop::collision<hop_scalar> col;
-		space->simulator->test_solid(col, query_solid.get(), zseg, other, margin,
-			hop::intra_merge::deepest);
+		// With a margin and the deepest merge: hop::test_solid itself, the simulator's own
+		// wrapper takes neither.
+		const auto &cfg = space->simulator->get_config();
+		hop::test_solid(col, query_solid.get(), zseg, other, cfg.epsilon, margin, cfg.accurate_narrowphase,
+				hop::intra_merge::deepest);
 		if (to_godot_float(col.time) >= 1.0f) return true;
 		if (!UtilityFunctions::is_instance_id_valid((int64_t)oid)) return true;
 		if (!get_collider_safe(oid)) return true;

@@ -1,6 +1,5 @@
 // The level as hop::lite sees it, in fixed16: hop_bsp_lite_traceable.h, hop_heightfield_lite_traceable.h
-// and lite_level (hop_lite_level.h), in a hop::lite world. Needs a hop with lite::traceable: CMake
-// builds this only when HOP_LITE_INCLUDE has one (CI fetches hop's main for it).
+// and lite_level (hop_lite_level.h), in a hop::lite world.
 
 #include <cassert>
 #include <cmath>

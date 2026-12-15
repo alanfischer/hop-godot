@@ -681,8 +681,9 @@ void HopPhysicsServer::apply_rolling_friction(HopBodyData *body) {
 		HopShapeData *sd = shape_owner.get_or_null(entry.shape_rid);
 		if (!sd || sd->type != PhysicsServer3D::SHAPE_SPHERE) { rolls = false; break; }
 	}
-	body->hop_solid->set_coefficient_of_rolling_friction(
-			rolls && enabled > 0 ? to_hop_scalar(SPHERE_ROLLING_FRICTION) : hop_scalar{});
+	hop::material<hop_scalar> m = body->hop_solid->get_material();
+	m.rolling_friction = rolls && enabled > 0 ? to_hop_scalar(SPHERE_ROLLING_FRICTION) : hop_scalar{};
+	body->hop_solid->set_material(m);
 }
 
 void HopPhysicsServer::rebuild_body_shapes(HopBodyData *body) {
@@ -1052,13 +1053,18 @@ void HopPhysicsServer::_body_set_param(const RID &p_body, PhysicsServer3D::BodyP
 	switch (p_param) {
 		case PhysicsServer3D::BODY_PARAM_BOUNCE: {
 			body->bounce = p_value;
-			if (body->hop_solid) body->hop_solid->set_coefficient_of_restitution(to_hop_scalar(body->bounce));
+			if (body->hop_solid) {
+				hop::material<hop_scalar> m = body->hop_solid->get_material();
+				m.restitution = to_hop_scalar(body->bounce);
+				body->hop_solid->set_material(m);
+			}
 		} break;
 		case PhysicsServer3D::BODY_PARAM_FRICTION: {
 			body->friction = p_value;
 			if (body->hop_solid) {
-				body->hop_solid->set_coefficient_of_static_friction(to_hop_scalar(body->friction));
-				body->hop_solid->set_coefficient_of_dynamic_friction(to_hop_scalar(body->friction));
+				hop::material<hop_scalar> m = body->hop_solid->get_material();
+				m.static_friction = m.dynamic_friction = to_hop_scalar(body->friction);
+				body->hop_solid->set_material(m);
 			}
 		} break;
 		case PhysicsServer3D::BODY_PARAM_MASS: {

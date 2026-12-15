@@ -36,6 +36,10 @@ protected:
 			&HopPhysicsServer::set_bsp_hulls_enabled);
 		ClassDB::bind_method(D_METHOD("get_bsp_hulls_enabled"),
 			&HopPhysicsServer::get_bsp_hulls_enabled);
+		ClassDB::bind_method(D_METHOD("set_heightfield_hulls_enabled", "enabled"),
+			&HopPhysicsServer::set_heightfield_hulls_enabled);
+		ClassDB::bind_method(D_METHOD("get_heightfield_hulls_enabled"),
+			&HopPhysicsServer::get_heightfield_hulls_enabled);
 	}
 
 public:
@@ -69,6 +73,12 @@ public:
 	void set_bsp_hulls_enabled(bool p_enabled);
 	bool get_bsp_hulls_enabled() const { return bsp_hulls_enabled; }
 	bool bsp_hulls_enabled = OS::get_singleton()->get_environment("HOP_NO_BSP_HULLS") != "1";
+	// Heightmaps traced as hulls (hop_heightfield_traceable.h), the way BSPs are: a box that
+	// does not turn sweeps its centre over the ground grown by its footprint. Off, every
+	// heightmap is today's triangles. HOP_NO_HEIGHTFIELD_HULLS=1 sets the boot default, as
+	// HOP_NO_BSP_HULLS does. Toggling rebuilds every body with a heightmap on it.
+	void set_heightfield_hulls_enabled(bool p_enabled);
+	bool get_heightfield_hulls_enabled() const { return HopShapeData::heightfield_hulls; }
 	// One shared blob per loaded map, keyed by the instance id of the node that
 	// carries it. Weak, so unloading a map frees it.
 	std::unordered_map<uint64_t, std::weak_ptr<hopbsp::map_data>> bsp_maps;

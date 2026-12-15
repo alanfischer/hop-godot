@@ -38,4 +38,8 @@ struct HopShapeData {
 	// planes for every new solid. Never in a simulator between queries.
 	std::shared_ptr<hop::solid<hop_scalar>> query_solid;
 	Basis query_scale;
+
+	// Trace heightmaps as hulls (hop_heightfield_traceable.h), or as today's triangles when
+	// off. One flag for every shape: HopPhysicsServer owns it and sets it here.
+	static inline bool heightfield_hulls = true;
 };

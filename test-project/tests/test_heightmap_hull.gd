@@ -22,27 +22,15 @@ func _init(tree: SceneTree) -> void:
 
 
 func tests() -> Array:
-	return ["lands_and_stands_on_the_hills", "walks_across_the_hills", "toggles_to_the_triangles_and_back"]
+	return ["lands_and_stands_on_the_hills", "walks_across_the_hills", "toggles_to_the_triangles_and_back",
+			"a_terrain_turned_half_a_turn_is_traced_as_the_hull"]
 
 
 func setup() -> void:
 	_root = Node3D.new()
 	_tree.get_root().add_child(_root)
 
-	var shape := HeightMapShape3D.new()
-	shape.map_width = W
-	shape.map_depth = W
-	var data := PackedFloat32Array()
-	data.resize(W * W)
-	for j in W:
-		for i in W:
-			data[j * W + i] = _height(i, j)
-	shape.map_data = data
-	_ground = StaticBody3D.new()
-	var cs := CollisionShape3D.new()
-	cs.shape = shape
-	cs.scale = Vector3(CELL, 1.0, CELL)
-	_ground.add_child(cs)
+	_ground = _make_ground(false)
 	_root.add_child(_ground)
 
 	_player = CharacterBody3D.new()
@@ -60,6 +48,25 @@ func teardown() -> void:
 	if is_instance_valid(_root):
 		_root.free()
 	_root = null
+
+
+## The hills as a body, or laid out half a turn round (the same ground turned 180 degrees).
+static func _make_ground(flipped: bool) -> StaticBody3D:
+	var shape := HeightMapShape3D.new()
+	shape.map_width = W
+	shape.map_depth = W
+	var data := PackedFloat32Array()
+	data.resize(W * W)
+	for j in W:
+		for i in W:
+			data[j * W + i] = _height(W - 1 - i, W - 1 - j) if flipped else _height(i, j)
+	shape.map_data = data
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	cs.shape = shape
+	cs.scale = Vector3(CELL, 1.0, CELL)
+	body.add_child(cs)
+	return body
 
 
 static func _height(i: int, j: int) -> float:
@@ -127,3 +134,45 @@ func toggles_to_the_triangles_and_back(t) -> void:
 	# a dip, but not over it.
 	t.gt(hull_up, tri_up - 0.01, "the hull's box stands no lower than the capsule")
 	t.lt(absf(hull_up - tri_up), 0.3, "and near it")
+
+
+## Wanderyn's island: the terrain under a node turned 180 degrees about the vertical. The grid is
+## still square to the player's box, so it is traced as the hull: the player lands exactly where
+## it lands on the same ground laid out turned and left unturned, and where the hull stands its
+## box over a valley the triangles would have let the capsule down into it.
+func a_terrain_turned_half_a_turn_is_traced_as_the_hull(t) -> void:
+	_ground.get_child(0).disabled = true
+	var turned_node := Node3D.new()
+	turned_node.transform = Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO)
+	turned_node.add_child(_make_ground(false))
+	var laid_out := _make_ground(true)
+
+	var points := [Vector3(0, 4, 0), Vector3(2.3, 4, -1.7), Vector3(-4.1, 4, 3.3), Vector3(1.1, 4, 0.7),
+			Vector3(-2.6, 4, -3.9), Vector3(4.4, 4, 1.2)]
+	var on_turned := []
+	var on_laid_out := []
+	var on_triangles := []
+	_root.add_child(turned_node)
+	for at in points:
+		on_turned.append(await _drop(at))
+		t._check(_player.is_on_floor(), "on the floor of the turned terrain", "at %s" % at)
+	PhysicsServer3D.call("set_heightfield_hulls_enabled", false)
+	for at in points:
+		on_triangles.append(await _drop(at))
+	PhysicsServer3D.call("set_heightfield_hulls_enabled", true)
+	_root.remove_child(turned_node)
+	_root.add_child(laid_out)
+	for at in points:
+		on_laid_out.append(await _drop(at))
+	_root.remove_child(laid_out)
+
+	var apart := 0.0
+	for k in points.size():
+		t.near(on_turned[k], on_laid_out[k], 0.002, "turned and laid out stand alike at %s" % points[k])
+		t.gt(on_turned[k], on_triangles[k] - 0.01, "the hull's box stands no lower than the capsule at %s" % points[k])
+		apart = maxf(apart, on_turned[k] - on_triangles[k])
+	# Somewhere the box stands clear over a dip the capsule sank into: the hull, not the triangles.
+	t.gt(apart, 0.02, "the turned terrain is the hull's, not the triangles'")
+	turned_node.free()
+	laid_out.free()
+	_ground.get_child(0).disabled = false

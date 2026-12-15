@@ -141,6 +141,23 @@ if server.has_method("set_heightfield_hulls_enabled"):
 
 As with BSP hulls, a networked game has to agree on this flag at both ends.
 
+## The same hulls for hop::lite, in fixed16
+
+`hop::lite` takes one traceable for its static geometry. These headers make the BSP's hulls
+and a heightfield's grown grids into that, in `hop::fixed16` and with no Godot: the level a
+console port (Wanderyn's GBA build) runs its bodies and players against.
+
+| Header | What it is |
+|---|---|
+| `src/hop_bsp_lite_traceable.h` | `bsp_lite_traceable`: a map's four hulls, traced as GoldSrc does: a box picks its hull by size, its feet at the hull's |
+| `src/hop_heightfield_lite_traceable.h` | `heightfield_lite_traceable`: ground grown per hull (`grid(hull)` from the caller), traced as a point; below its water is liquid |
+| `src/hop_lite_level.h` | `lite_level`: two of those as one, for a world, the earlier hit; units (40 to the metre by default) and the hull choice |
+
+Positions are metres to `hop::lite` and map units inside. A move that starts a hair inside
+one (a player stood in a wall's face) still meets what is ahead of it: the floor under it.
+These need a hop whose `hop/lite.h` has `lite::traceable`, which `extern/hop`'s pin
+predates; `tests/test_lite_level.cpp` builds against one given as `-DHOP_LITE_INCLUDE=`.
+
 ## Project Structure
 
 ```
@@ -171,6 +188,13 @@ godot --headless --path test-project -s res://tests/run_tests.gd
 ```
 
 Both exit non-zero on failure.
+
+The hop::lite level's test needs a hop with `lite::traceable` (hop's main), and is skipped
+without one:
+
+```bash
+cmake -S tests -B tests/build -DHOP_LITE_INCLUDE=/path/to/hop/include
+```
 
 ## Status
 

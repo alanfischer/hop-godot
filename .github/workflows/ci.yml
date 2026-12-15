@@ -69,6 +69,38 @@ jobs:
       - name: Run
         run: ctest --test-dir tests/build-san --output-on-failure
 
+  # The hop::lite level (src/hop_bsp_lite_traceable.h, src/hop_heightfield_lite_traceable.h,
+  # src/hop_lite_level.h) needs lite::traceable, which extern/hop's pin predates, so
+  # tests/CMakeLists.txt skips test_lite_level there. This builds it against hop's main,
+  # under the sanitizers, as the fixed16 C++ consumers (Wanderyn's GBA port) take it.
+  lite-tests:
+    name: C++ lite level tests (hop main, UBSan + ASan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Fetch hop core
+        run: git submodule update --init --depth 1 extern/hop
+
+      - name: Fetch hop main
+        uses: actions/checkout@v5
+        with:
+          repository: alanfischer/hop
+          path: hop-main
+
+      - name: Configure
+        run: >
+          cmake -S tests -B tests/build-lite -DCMAKE_BUILD_TYPE=Debug
+          -DHOP_LITE_INCLUDE=${{ github.workspace }}/hop-main/include
+          -DCMAKE_CXX_FLAGS="-fsanitize=undefined,address -fno-sanitize-recover=all -g"
+          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=undefined,address"
+
+      - name: Build
+        run: cmake --build tests/build-lite --parallel 4 --target test_lite_level
+
+      - name: Run
+        run: ctest --test-dir tests/build-lite --output-on-failure -R test_lite_level
+
   # Does the GDExtension itself still compile? build.sh cross-compiles every shipping
   # target through Zig; this deliberately uses each runner's native toolchain instead,
   # so the binding layer is checked against stock GCC/AppleClang/MSVC as well.

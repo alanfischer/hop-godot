@@ -109,6 +109,38 @@ A body turned intangible the usual Godot way (disabling its `CollisionShape3D`s)
 intangible under hulls too — the hull answers to the same switch, so a door that opens by
 going non-solid still opens.
 
+## Heightmap hulls
+
+A `HeightMapShape3D` is traced the same way: as a GoldSrc hull, not as triangles. A box
+that does not turn is swept as a point, its centre, over the ground grown by its footprint
+(`src/hop_heightfield_hull.h`), so its sweep is a walk along the cells it crosses: 30-50x
+faster than hop's triangle sweep on a 509x509 terrain. Each footprint a mover brings grows
+its own grid on its first trace (a 32x72 player on 16-unit cells: one point a cell, about
+2 MB and 60 ms for 509x509). Every footprint gets one; none falls back for its size.
+
+A mover stands as its bounding box, on the highest ground under its footprint, as a GoldSrc
+player does: a capsule no longer sinks its round bottom into a slope. The grown grid can sit a
+little above the exact ground where slopes meet under a box (a few millimetres at most on
+smooth terrain), but never below it.
+
+The triangles still answer what a hull cannot: movers that turn (`rotates_dynamically`), a
+heightmap that is rotated in the world, and rays.
+
+The hull works in GoldSrc-sized units (0.025 m), so it keeps a surface gap of DIST_EPSILON,
+under a millimetre, as the BSP hulls do. It is on by default:
+
+```bash
+HOP_NO_HEIGHTFIELD_HULLS=1 ./your-game   # boot default only
+```
+
+```gdscript
+var server := PhysicsServer3D.get_singleton()
+if server.has_method("set_heightfield_hulls_enabled"):
+    server.call("set_heightfield_hulls_enabled", false)  # rebuilds every heightmap body
+```
+
+As with BSP hulls, a networked game has to agree on this flag at both ends.
+
 ## Project Structure
 
 ```
@@ -122,7 +154,7 @@ tests/                Standalone C++ tests for the glue code
 
 ## Tests
 
-C++ tests cover the BSP traceable and broadphase with no Godot dependency. The trimesh,
+C++ tests cover the BSP and heightfield hull traceables and broadphase with no Godot dependency. The trimesh,
 heightfield and plane traceables live in hop (`hop/traceables/`) and are tested there:
 
 ```bash

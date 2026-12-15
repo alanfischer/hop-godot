@@ -566,6 +566,31 @@ void HopPhysicsServer::set_bsp_hulls_enabled(bool p_enabled) {
 		" unused shape geometr", released == 1 ? "y" : "ies");
 }
 
+// Flip heightfield hulls for every heightmap already in the world, as the BSP toggle does
+// for carriers: each body with a heightmap shape rebuilds its shapes from scratch.
+void HopPhysicsServer::set_heightfield_hulls_enabled(bool p_enabled) {
+	if (HopShapeData::heightfield_hulls == p_enabled) return;
+	HopShapeData::heightfield_hulls = p_enabled;
+
+	int rebuilt = 0;
+	shape_owner.for_each([&](HopShapeData *sd) {
+		if (sd->type == PhysicsServer3D::SHAPE_HEIGHTMAP) sd->query_solid.reset();
+	});
+	body_owner.for_each([&](HopBodyData *body) {
+		if (!body->hop_solid || !body->space_rid.is_valid()) return;
+		bool has_heightmap = false;
+		for (const auto &entry : body->shapes) {
+			HopShapeData *sd = shape_owner.get_or_null(entry.shape_rid);
+			if (sd && sd->type == PhysicsServer3D::SHAPE_HEIGHTMAP) { has_heightmap = true; break; }
+		}
+		if (!has_heightmap) return;
+		rebuild_body_shapes(body);
+		rebuilt++;
+	});
+	UtilityFunctions::print("[Hop] Heightfield hull collision ", p_enabled ? "ON" : "OFF",
+		" — rebuilt ", rebuilt, " body/bodies");
+}
+
 // A body whose node carries goldsrc-godot's "bsp_model" metadata stands in for a
 // real GoldSrc BSP hull: the trimesh/convex shapes on it exist so default Godot
 // physics has something to collide with, but we can trace the compiler's own
@@ -2361,6 +2386,8 @@ void HopPhysicsServer::_set_active(bool p_active) {
 }
 
 void HopPhysicsServer::_init() {
+	HopShapeData::heightfield_hulls =
+		OS::get_singleton()->get_environment("HOP_NO_HEIGHTFIELD_HULLS") != "1";
 }
 
 void HopPhysicsServer::_step(float p_step) {

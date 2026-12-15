@@ -7,6 +7,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include "hop_conversions.h"
+#include "hop_heightfield_traceable.h"
 
 #include <algorithm>
 #include <cmath>
@@ -455,6 +456,12 @@ std::shared_ptr<hop::shape<hop_scalar>> HopShapeData::build_shape_geometry(const
 			// scale, so bake it into the traceable). to_hop is identity, so godot
 			// X/Z/Y map straight through.
 			Vector3 gscale = p_scale.get_scale();
+			if (heightfield_hulls) {
+				// The hull, which keeps the triangles below for what it cannot answer.
+				auto hull = std::make_unique<hopbsp::HopHeightfieldTraceable<hop_scalar>>();
+				hull->build(w, dp, heights.ptr(), to_hop(gscale));
+				return std::make_shared<hop::shape<hop_scalar>>(std::move(hull));
+			}
 			auto heightfield = std::make_unique<hop::heightfield_traceable<hop_scalar>>();
 			heightfield->build(w, dp, heights.ptr(), to_hop(gscale), hop::vec3<hop_scalar>());
 			return std::make_shared<hop::shape<hop_scalar>>(std::move(heightfield));

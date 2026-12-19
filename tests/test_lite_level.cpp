@@ -62,8 +62,8 @@ static LV metres(double x, double y, double z) {
 }
 
 // A player's box, hull 1's 32 x 32 x 72 units, and a crate's, 32 x 32 x 32 (hull 3, its feet at the box's).
-static hop::lite::collider<F> player_box() { return hop::lite::collider<F>::box(metres(16, 16, 36)); }
-static hop::lite::collider<F> crate_box() { return hop::lite::collider<F>::box(metres(16, 16, 16)); }
+static hop::rounded_box<F> player_box() { return hop::rounded_box<F>::box(metres(16, 16, 36)); }
+static hop::rounded_box<F> crate_box() { return hop::rounded_box<F>::box(metres(16, 16, 16)); }
 
 static hop::segment<F> move(double x, double y, double z, double dx, double dy, double dz) {
 	hop::segment<F> s;

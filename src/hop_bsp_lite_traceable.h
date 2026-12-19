@@ -1,7 +1,7 @@
 // A BSP's hulls as a hop::lite traceable (hop_lite_level.h), in fixed16: hop_bsp_hull.h's walk,
 // as hull_sweep traces it, with lite's rules on top.
 //
-// A collider is its bounding box (the hulls are boxes swept through planes), so rounding is lost
+// A mover is its bounding box (the hulls are boxes swept through planes), so rounding is lost
 // against the BSP. The hull is GoldSrc's pick by size: under 32 units wide, hull 0 expanded by the
 // box as it is walked; else hull 1, 2 or 3, which the compiler expanded for its own box, traced
 // from the point that puts the mover's low corner on the hull's.
@@ -53,9 +53,9 @@ public:
 
 	void get_bound(hop::aa_box<F> & result) override { result = bound_; }
 	void trace_segment(hop::lite::trace_hit<F> & result, const hop::segment<F> & seg) override {
-		trace_solid(result, hop::lite::collider<F> {}, seg);
+		trace_solid(result, hop::rounded_box<F> {}, seg);
 	}
-	void trace_solid(hop::lite::trace_hit<F> & result, const hop::lite::collider<F> & c, const hop::segment<F> & seg) override {
+	void trace_solid(hop::lite::trace_hit<F> & result, const hop::rounded_box<F> & c, const hop::segment<F> & seg) override {
 		result = hop::lite::trace_hit<F> {};
 		trace(result, lite_move<UnitsPerMetre>(c, seg));
 	}

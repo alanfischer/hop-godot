@@ -69,7 +69,7 @@ inline int lite_hull_for_size(lite_scalar sx, lite_scalar sz) {
 // HULL_SIZES's half extents, in integers: that table is doubles.
 inline constexpr int lite_hull_half[4][3] = { { 0, 0, 0 }, { 16, 16, 36 }, { 32, 32, 32 }, { 16, 16, 18 } };
 
-// A move in map units: the collider's box e (half extents, to 1/256 unit) moving from a to b,
+// A move in map units: the mover's box e (half extents, to 1/256 unit) moving from a to b,
 // its centre; d = b - a. The box is rounded because, read from metres, a box is a hair off its
 // units (a player's 36 is 35.9998): hull 1 would then start that hair off GoldSrc's, and a
 // 32-unit box read as 31.9995 took hull 0.
@@ -78,7 +78,7 @@ template <int32_t UnitsPerMetre> struct lite_move {
 	F e[3], a[3], b[3], d[3];
 	int hull; // GoldSrc's, by e's size
 
-	lite_move(const hop::lite::collider<F> & c, const hop::segment<F> & seg) {
+	lite_move(const hop::rounded_box<F> & c, const hop::segment<F> & seg) {
 		using U = lite_units<UnitsPerMetre>;
 		U::to_units(hop::vec3<F>(c.half.x + c.radius, c.half.y + c.radius, c.half.z + c.radius), e);
 		for (F & x : e)
@@ -124,9 +124,9 @@ public:
 
 	void get_bound(hop::aa_box<F> & result) override { result = bound_; }
 	void trace_segment(hop::lite::trace_hit<F> & result, const hop::segment<F> & seg) override {
-		trace_solid(result, hop::lite::collider<F> {}, seg);
+		trace_solid(result, hop::rounded_box<F> {}, seg);
 	}
-	void trace_solid(hop::lite::trace_hit<F> & result, const hop::lite::collider<F> & c, const hop::segment<F> & seg) override {
+	void trace_solid(hop::lite::trace_hit<F> & result, const hop::rounded_box<F> & c, const hop::segment<F> & seg) override {
 		++traces;
 		const lite_move<UnitsPerMetre> m(c, seg);
 		// First's straight into the world's hit: a copy a trace is a few percent of one on the GBA.

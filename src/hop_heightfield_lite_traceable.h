@@ -52,9 +52,9 @@ public:
 
 	void get_bound(hop::aa_box<F> & result) override { result = bound_; }
 	void trace_segment(hop::lite::trace_hit<F> & result, const hop::segment<F> & seg) override {
-		trace_solid(result, hop::lite::collider<F> {}, seg);
+		trace_solid(result, hop::rounded_box<F> {}, seg);
 	}
-	void trace_solid(hop::lite::trace_hit<F> & result, const hop::lite::collider<F> & c, const hop::segment<F> & seg) override {
+	void trace_solid(hop::lite::trace_hit<F> & result, const hop::rounded_box<F> & c, const hop::segment<F> & seg) override {
 		result = hop::lite::trace_hit<F> {};
 		trace(result, lite_move<UnitsPerMetre>(c, seg));
 	}

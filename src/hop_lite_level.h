@@ -101,7 +101,12 @@ inline lite_scalar lite_into(const lite_scalar d[3], const lite_scalar n[3]) { r
 //   bool trace(hop::lite::trace_hit<lite_scalar> &, const lite_move<UnitsPerMetre> &)
 //   bool liquid_at(const lite_scalar u[3]) const     // u in map units
 //
-// - First sunk in (a hit at time 0 with depth): that, and Second isn't traced.
+// - First sunk in (a hit at time 0 with depth) and the move going into it: that, and Second isn't
+//   traced.
+// - First sunk in and the move going along or off it: lite only pushes the body out of that and
+//   lets the whole move go on, so Second is traced, and its hit, if it has one, is the hit. A
+//   player a hair into a wall, falling along it, went through the ground: First's push out hid
+//   it, and nothing stopped the fall.
 // - Second started inside: that; it is the way out of Second.
 // - Else the earlier; at a tie (a body in the crease of a rock and the ground), the one the move
 //   goes into harder. lite takes that one's part of the velocity off and sweeps again, and meets
@@ -132,13 +137,16 @@ public:
 		// First's straight into the world's hit: a copy a trace is a few percent of one on the GBA.
 		result = hop::lite::trace_hit<F> {};
 		first_->trace(result, m);
-		if (second_ && !(result.hit && result.time == F {} && result.depth > F {})) {
+		const F rn[3] = { result.normal.x, result.normal.y, result.normal.z };
+		const bool sunk = result.hit && result.time == F {} && result.depth > F {};
+		const bool push_only = sunk && lite_into(m.d, rn) >= F {}; // lite pushes out, and moves on
+		if (second_ && (!sunk || push_only)) {
 			hop::lite::trace_hit<F> s;
 			const bool inside = second_->trace(s, m);
-			const F rn[3] = { result.normal.x, result.normal.y, result.normal.z };
 			const F sn[3] = { s.normal.x, s.normal.y, s.normal.z };
-			if (inside || (s.hit && (!result.hit || s.time < result.time ||
-			                         (s.time == result.time && lite_into(m.d, sn) < lite_into(m.d, rn)))))
+			if (push_only ? inside || s.hit
+			              : inside || (s.hit && (!result.hit || s.time < result.time ||
+			                                     (s.time == result.time && lite_into(m.d, sn) < lite_into(m.d, rn)))))
 				result = s;
 		}
 	}

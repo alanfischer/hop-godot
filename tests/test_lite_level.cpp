@@ -199,12 +199,39 @@ static void test_level_of_both() {
 	std::printf("ok   level: the slope where it is above the floor, the floor where it isn't\n");
 }
 
+// A player's box a hair into a wall of the BSP, falling along it onto the heightfield's ground:
+// the ground, not a miss. The level used to trace only the wall then, whose way out lite only
+// pushes the box out along, and the fall went on through the ground (Wanderyn's walk, jumping
+// against the island's outpost wall).
+static void test_level_sunk_along_a_wall() {
+	fixed_map m(make_wall_on_floor_map()); // hull 1 puts the wall's face at x = 8
+	slope s;
+	F mins[3], maxs[3];
+	units3(-600, -600, -100, mins);
+	units3(600, 600, 300, maxs);
+	hopbsp::bsp_lite_traceable<40> bsp(m.hulls, mins, maxs);
+	slope_traceable ground(slope_grids { &s }, FM::lit(-1000), mins, maxs);
+	hopbsp::lite_level<hopbsp::bsp_lite_traceable<40>, slope_traceable, 40> level(&bsp, &ground, mins, maxs);
+	world_t w;
+	w.set_traceable(&level);
+	// 0.016 units in, as the island's player was: the BSP gives the wall's way out, +x, and that
+	// depth. The slope is 70 units high under the box's uphill edge (x = 24): the box stands at 106.
+	hop::lite::trace_hit<F> hit;
+	const uint8_t what = w.trace_solid(hit, player_box(), move(7.984, 0, 130, 0, 0, -40));
+	std::printf("  down along the wall, sunk 0.016 into it: hit %d (user %lu) at time %.3f normal %.3f %.3f %.3f depth %.5f\n",
+	            what == world_t::traceable_hit, (unsigned long)hit.user_id, dbl(hit.time), dbl(hit.normal.x), dbl(hit.normal.y), dbl(hit.normal.z),
+	            units(hit.depth));
+	assert(what == world_t::traceable_hit && hit.user_id == 2 && hit.normal.z > F::from_raw(60000));
+	std::printf("ok   level: sunk a hair into a wall, a fall along it meets the ground\n");
+}
+
 int main() {
 	setvbuf(stdout, nullptr, _IONBF, 0);
 	test_bsp_floor();
 	test_bsp_sunk_along_a_wall();
 	test_heightfield();
 	test_level_of_both();
+	test_level_sunk_along_a_wall();
 	std::printf("all passed\n");
 	return 0;
 }

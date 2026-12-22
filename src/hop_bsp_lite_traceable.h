@@ -32,7 +32,7 @@ public:
 	using F = lite_scalar;
 	using U = lite_units<UnitsPerMetre>;
 
-	// hulls: the map's four, in fixed16. mins, maxs: its bound in map units, for the world's cull.
+	// hulls: the map's four, in fixed16. mins, maxs: its bound in map units, for the simulator's cull.
 	bsp_lite_traceable(const hull<F> * hulls, const F mins[3], const F maxs[3]) : hulls_(hulls) {
 		bound_.mins = U::to_metres(mins);
 		bound_.maxs = U::to_metres(maxs);

@@ -155,7 +155,7 @@ console port (Wanderyn's GBA build) runs its bodies and players against.
 |---|---|
 | `src/hop_bsp_lite_traceable.h` | `bsp_lite_traceable`: a map's four hulls, traced as GoldSrc does: a box picks its hull by size, its feet at the hull's |
 | `src/hop_heightfield_lite_traceable.h` | `heightfield_lite_traceable`: ground grown per hull (`grid(hull)` from the caller), traced as a point; below its water is liquid |
-| `src/hop_lite_level.h` | `lite_level`: two of those as one, for a world, the earlier hit; units (40 to the metre by default) and the hull choice |
+| `src/hop_lite_level.h` | `lite_level`: two of those as one, for a simulator, the earlier hit; units (40 to the metre by default) and the hull choice |
 
 Positions are metres to `hop::lite` and map units inside. A move that starts a hair inside
 one (a player stood in a wall's face) still meets what is ahead of it: the floor under it.

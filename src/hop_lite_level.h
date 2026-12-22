@@ -1,7 +1,7 @@
 // A level for hop::lite: what its traceables share, and lite_level, which makes one traceable of
 // two (a BSP and a heightfield: hop_bsp_lite_traceable.h, hop_heightfield_lite_traceable.h).
 //
-// hop::lite runs in fixed16 for machines without floats (the GBA). Its world is in metres, z up:
+// hop::lite runs in fixed16 for machines without floats (the GBA). It works in metres, z up:
 // fixed16 holds ±32768, and lite's rounded-edge solve squares a body's offset times its move,
 // which in map units runs past that for a body moving 20 units a tick. A level is in map units,
 // so its traceables convert at their edge: metres to map units is a multiply of the raw value,
@@ -94,7 +94,7 @@ template <int32_t UnitsPerMetre> struct lite_move {
 // How hard d goes into n.
 inline lite_scalar lite_into(const lite_scalar d[3], const lite_scalar n[3]) { return d[0] * n[0] + d[1] * n[1] + d[2] * n[2]; }
 
-// Two traceables as one, for a world (which takes one): First, then Second (null for none), the
+// Two traceables as one, for a simulator (which takes one): First, then Second (null for none), the
 // earlier hit. Each is a traceable here with
 //
 //   // Into a cleared hit; true if the move started inside and the hit is the way out.
@@ -116,7 +116,7 @@ template <typename First, typename Second, int32_t UnitsPerMetre = 40> class lit
 public:
 	using F = lite_scalar;
 
-	// mins, maxs: the level's bound in map units, for the world's cull.
+	// mins, maxs: the level's bound in map units, for the simulator's cull.
 	lite_level(First * first, Second * second, const F mins[3], const F maxs[3]) : first_(first), second_(second) {
 		bound_.mins = lite_units<UnitsPerMetre>::to_metres(mins);
 		bound_.maxs = lite_units<UnitsPerMetre>::to_metres(maxs);
@@ -134,7 +134,7 @@ public:
 	void trace_solid(hop::lite::trace_hit<F> & result, const hop::rounded_box<F> & c, const hop::segment<F> & seg) override {
 		++traces;
 		const lite_move<UnitsPerMetre> m(c, seg);
-		// First's straight into the world's hit: a copy a trace is a few percent of one on the GBA.
+		// First's straight into the simulator's hit: a copy a trace is a few percent of one on the GBA.
 		result = hop::lite::trace_hit<F> {};
 		first_->trace(result, m);
 		const F rn[3] = { result.normal.x, result.normal.y, result.normal.z };

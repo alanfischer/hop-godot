@@ -34,7 +34,7 @@ public:
 	using field_t = heightfield<F, Heights>;
 
 	// grids: each hull's grid. water: below it is water (map units). mins, maxs: its bound in map
-	// units, for the world's cull.
+	// units, for the simulator's cull.
 	heightfield_lite_traceable(const Grids & grids, F water, const F mins[3], const F maxs[3])
 	    : grids_(grids), water_(water) {
 		bound_.mins = U::to_metres(mins);

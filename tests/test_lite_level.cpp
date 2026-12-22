@@ -1,5 +1,5 @@
 // The level as hop::lite sees it, in fixed16: hop_bsp_lite_traceable.h, hop_heightfield_lite_traceable.h
-// and lite_level (hop_lite_level.h), in a hop::lite world.
+// and lite_level (hop_lite_level.h), in a hop::lite simulator.
 
 #include <cassert>
 #include <cmath>
@@ -24,7 +24,7 @@ using F = hop::fixed16;
 using FM = hopbsp::hull_math<F>;
 using LV = hop::vec3<F>;
 using U = hopbsp::lite_units<40>;
-using world_t = hop::lite::world<F, 4, 1, true>;
+using simulator_t = hop::lite::simulator<F, 4, 1, true>;
 
 static double dbl(F x) { return x.raw / 65536.0; }
 static double units(F metres) { return dbl(U::to_units(metres)); }
@@ -78,9 +78,9 @@ static void test_bsp_floor() {
 	units3(-4096, -4096, -4096, mins);
 	units3(4096, 4096, 4096, maxs);
 	hopbsp::bsp_lite_traceable<40> level(m.hulls, mins, maxs);
-	world_t w;
+	simulator_t w;
 	w.set_traceable(&level);
-	w.set_restitution(world_t::traceable_hit, F {}); // a crate, not a ball
+	w.set_restitution(simulator_t::traceable_hit, F {}); // a crate, not a ball
 	const uint8_t crate = w.add_body(crate_box(), metres(200, 0, 60), F::from_int(20));
 	for (int t = 0; t < 60; ++t) w.update(F::from_raw(3277)); // three seconds at 20 Hz
 	const double z = units(w.get_position(crate).z);
@@ -88,7 +88,7 @@ static void test_bsp_floor() {
 	assert(z > 15.9 && z < 16.2);
 
 	hop::lite::trace_hit<F> hit;
-	assert(w.trace_solid(hit, player_box(), move(100, 0, 36.1, 0, 0, -2)) == world_t::traceable_hit);
+	assert(w.trace_solid(hit, player_box(), move(100, 0, 36.1, 0, 0, -2)) == simulator_t::traceable_hit);
 	assert(hit.normal.z > F::from_raw(65000) && hit.user_id == 1);
 	std::printf("ok   bsp: a crate rests on the floor, and a player's box meets it\n");
 }
@@ -102,16 +102,16 @@ static void test_bsp_sunk_along_a_wall() {
 	units3(-4096, -4096, -4096, mins);
 	units3(4096, 4096, 4096, maxs);
 	hopbsp::bsp_lite_traceable<40> level(m.hulls, mins, maxs);
-	world_t w;
+	simulator_t w;
 	w.set_traceable(&level);
 	// The wall is x <= -8 above z = 72: hull 1 puts its face at x = 8, and the floor's top at z = 36.
 	hop::lite::trace_hit<F> hit;
 	const uint8_t what = w.trace_solid(hit, player_box(), move(7.99, 0, 36.04, 0, 0, -2));
-	std::printf("  down, sunk 0.01 into the wall: hit %d normal %.3f %.3f %.3f\n", what == world_t::traceable_hit,
+	std::printf("  down, sunk 0.01 into the wall: hit %d normal %.3f %.3f %.3f\n", what == simulator_t::traceable_hit,
 	            dbl(hit.normal.x), dbl(hit.normal.y), dbl(hit.normal.z));
-	assert(what == world_t::traceable_hit && hit.normal.z > F::from_raw(65000));
+	assert(what == simulator_t::traceable_hit && hit.normal.z > F::from_raw(65000));
 	// Along the wall, nothing ahead: not blocked by it.
-	assert(w.trace_solid(hit, player_box(), move(7.99, 0, 40, 0, 50, 0)) == world_t::none);
+	assert(w.trace_solid(hit, player_box(), move(7.99, 0, 40, 0, 50, 0)) == simulator_t::none);
 	std::printf("ok   bsp: sunk a hair into a wall, a move along it still finds the floor\n");
 }
 
@@ -151,9 +151,9 @@ static void test_heightfield() {
 	units3(-300, -300, -100, mins);
 	units3(300, 300, 300, maxs);
 	slope_traceable level(slope_grids { &s }, FM::lit(10), mins, maxs);
-	world_t w;
+	simulator_t w;
 	w.set_traceable(&level);
-	w.set_restitution(world_t::traceable_hit, F {});
+	w.set_restitution(simulator_t::traceable_hit, F {});
 	const uint8_t crate = w.add_body(crate_box(), metres(0, 0, 120), F::from_int(20));
 	double worst = 1e9;
 	for (int t = 0; t < 60; ++t) {
@@ -169,7 +169,7 @@ static void test_heightfield() {
 
 	hop::lite::trace_hit<F> hit;
 	assert(w.trace_solid(hit, player_box(), move(-100, 0, slope::height(-100 + 16) + 36.2, 0, 0, -2)) ==
-	       world_t::traceable_hit);
+	       simulator_t::traceable_hit);
 	assert(hit.user_id == 2 && hit.normal.z > F::from_raw(60000));
 	F wet[3], dry[3];
 	units3(-200, 0, 5, wet);
@@ -188,13 +188,13 @@ static void test_level_of_both() {
 	hopbsp::bsp_lite_traceable<40> bsp(m.hulls, mins, maxs);
 	slope_traceable ground(slope_grids { &s }, FM::lit(-1000), mins, maxs);
 	hopbsp::lite_level<hopbsp::bsp_lite_traceable<40>, slope_traceable, 40> level(&bsp, &ground, mins, maxs);
-	world_t w;
+	simulator_t w;
 	w.set_traceable(&level);
 	hop::lite::trace_hit<F> hit;
 	// Over the slope's high side the slope comes first; past its low edge (x < -256), the floor.
-	assert(w.trace_solid(hit, player_box(), move(200, 0, 300, 0, 0, -400)) == world_t::traceable_hit);
+	assert(w.trace_solid(hit, player_box(), move(200, 0, 300, 0, 0, -400)) == simulator_t::traceable_hit);
 	assert(hit.user_id == 2);
-	assert(w.trace_solid(hit, player_box(), move(-400, 0, 100, 0, 0, -200)) == world_t::traceable_hit);
+	assert(w.trace_solid(hit, player_box(), move(-400, 0, 100, 0, 0, -200)) == simulator_t::traceable_hit);
 	assert(hit.user_id == 1);
 	std::printf("ok   level: the slope where it is above the floor, the floor where it isn't\n");
 }
@@ -212,16 +212,16 @@ static void test_level_sunk_along_a_wall() {
 	hopbsp::bsp_lite_traceable<40> bsp(m.hulls, mins, maxs);
 	slope_traceable ground(slope_grids { &s }, FM::lit(-1000), mins, maxs);
 	hopbsp::lite_level<hopbsp::bsp_lite_traceable<40>, slope_traceable, 40> level(&bsp, &ground, mins, maxs);
-	world_t w;
+	simulator_t w;
 	w.set_traceable(&level);
 	// 0.016 units in, as the island's player was: the BSP gives the wall's way out, +x, and that
 	// depth. The slope is 70 units high under the box's uphill edge (x = 24): the box stands at 106.
 	hop::lite::trace_hit<F> hit;
 	const uint8_t what = w.trace_solid(hit, player_box(), move(7.984, 0, 130, 0, 0, -40));
 	std::printf("  down along the wall, sunk 0.016 into it: hit %d (user %lu) at time %.3f normal %.3f %.3f %.3f depth %.5f\n",
-	            what == world_t::traceable_hit, (unsigned long)hit.user_id, dbl(hit.time), dbl(hit.normal.x), dbl(hit.normal.y), dbl(hit.normal.z),
+	            what == simulator_t::traceable_hit, (unsigned long)hit.user_id, dbl(hit.time), dbl(hit.normal.x), dbl(hit.normal.y), dbl(hit.normal.z),
 	            units(hit.depth));
-	assert(what == world_t::traceable_hit && hit.user_id == 2 && hit.normal.z > F::from_raw(60000));
+	assert(what == simulator_t::traceable_hit && hit.user_id == 2 && hit.normal.z > F::from_raw(60000));
 	std::printf("ok   level: sunk a hair into a wall, a fall along it meets the ground\n");
 }
 

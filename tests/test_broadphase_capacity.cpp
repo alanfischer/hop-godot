@@ -62,7 +62,7 @@ struct Scene {
 	std::shared_ptr<solid<T>> dynamic;
 
 	explicit Scene(int static_count) {
-		sim->set_gravity(vec3<T>{});
+		{ auto cfg = sim->get_config(); cfg.gravity = vec3<T>{}; sim->set_config(cfg); }
 		sim->set_manager(&mgr);
 		for (int i = 0; i < static_count; i++) {
 			auto s = make_solid_at_origin(true, layer_world);
@@ -158,7 +158,7 @@ void test_mask_matching_nothing_reports_nothing() {
 void test_unfiltered_query_reports_scope_zero_solids() {
 	simulator<T> sim;
 	bvh_manager<T> mgr;
-	sim.set_gravity(vec3<T>{});
+	{ auto cfg = sim.get_config(); cfg.gravity = vec3<T>{}; sim.set_config(cfg); }
 	sim.set_manager(&mgr);
 
 	auto s = make_solid_at_origin(false, 0);

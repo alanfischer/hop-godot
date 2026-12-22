@@ -1307,7 +1307,7 @@ static void test_rotated_box_reach_is_symmetric_about_the_turn() {
 static std::shared_ptr<hop::simulator<T>> world_with_floor(
     std::shared_ptr<hop::solid<T>> &world_out, std::vector<uint8_t> &blob) {
 	auto sim = std::make_shared<hop::simulator<T>>();
-	sim->set_gravity(vec(0, -20, 0));
+	{ auto cfg = sim->get_config(); cfg.gravity = vec(0, -20, 0); sim->set_config(cfg); }
 	// hop's own default is sweep_slide, which hop-godot gives KINEMATIC bodies only;
 	// anything dynamic resolves speculatively.
 	auto config = sim->get_config();
@@ -1666,8 +1666,8 @@ static void test_a_box_pressed_into_a_wall_on_a_floor_stays_out() {
 	const auto map = make_two_brush_map(fmins, fmaxs, wmins, wmaxs, fmins, wmaxs);
 	for (double push : {20.0, 80.0}) {
 		hop::simulator<T> sim;
-		sim.set_gravity(vec(0, -20, 0));
 		auto cfg = sim.get_config();
+		cfg.gravity = vec(0, -20, 0);
 		cfg.default_contact_mode = hop::contact_mode::speculative;
 		sim.set_config(cfg);
 		auto world = std::make_shared<hop::solid<T>>();

@@ -55,8 +55,9 @@ struct HopSpaceData {
 
 	void apply_default_gravity() {
 		Vector3 g = default_gravity_direction.normalized() * default_gravity;
-		simulator->set_gravity(hop::vec3<hop_scalar>(
-			to_hop_scalar(g.x), to_hop_scalar(g.y), to_hop_scalar(g.z)));
+		auto config = simulator->get_config();
+		config.gravity = hop::vec3<hop_scalar>(to_hop_scalar(g.x), to_hop_scalar(g.y), to_hop_scalar(g.z));
+		simulator->set_config(config);
 	}
 
 

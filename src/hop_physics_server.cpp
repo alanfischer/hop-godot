@@ -1506,7 +1506,7 @@ bool HopPhysicsServer::_body_test_motion(const RID &p_body, const Transform3D &p
 	// Which way is "held up against gravity". Matches the ground probe below, and the
 	// 0.7 threshold is the same one CharacterBody3D's default floor angle lands on, so
 	// hop's split agrees with how the caller will classify the contact anyway.
-	Vector3 gvec = to_godot(space->simulator->get_gravity());
+	Vector3 gvec = to_godot(space->simulator->get_config().gravity);
 	float glen = gvec.length();
 	Vector3 up_dir = glen > 0.0f ? -gvec / glen : Vector3(0, 1, 0);
 
@@ -2522,7 +2522,7 @@ void HopPhysicsServer::_step(float p_step) {
 				if (done) break;
 			}
 			if (!any_grav) return;
-			Vector3 global_gravity = to_godot(space->simulator->get_gravity());
+			Vector3 global_gravity = to_godot(space->simulator->get_config().gravity);
 			if (!done) result += global_gravity;
 			result *= body->gravity_scale;
 			// hop already applies global_gravity * gravity_scale; add the difference.

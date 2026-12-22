@@ -13,7 +13,7 @@ Vector3 HopDirectBodyState::_get_total_gravity() const {
 	HopSpaceData *space = server->space_owner.get_or_null(body->space_rid);
 	if (!space) return Vector3(0, -9.8f, 0);
 
-	Vector3 global_gravity = to_godot(space->simulator->get_gravity());
+	Vector3 global_gravity = to_godot(space->simulator->get_config().gravity);
 	auto body_wb = body->hop_solid->get_world_bound();
 
 	// Collect areas overlapping this body that have a gravity override

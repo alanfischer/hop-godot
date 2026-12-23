@@ -1,0 +1,62 @@
+name: Retry unstarted jobs
+
+# GitHub often has no macOS arm64 machine free. A queued job that no runner picks up
+# within 15 minutes is cancelled with "The job was not acquired by Runner of type hosted
+# even after multiple attempts", and the run fails though nothing in it broke. In
+# December 2026 that happened to about half of this repo's macOS jobs.
+#
+# When CI or Release fails and at least one of its jobs never got a runner, this
+# re-runs that run's failed jobs, up to three attempts in all. A job that ran and
+# failed on its own is re-run alongside, since GitHub re-runs failed jobs together.
+#
+# workflow_run always uses this file as it is on the default branch, so a pull request
+# that changes it has no effect until it merges.
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: >
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Re-run if a job never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          set -euo pipefail
+
+          # Cancelled with no runner assigned is a job GitHub never started. A job that
+          # a newer push cancelled mid-run has a runner and doesn't count.
+          unstarted=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.conclusion == "cancelled" and ((.runner_name // "") == ""))] | map(.name) | join(", ")')
+          if [ -z "$unstarted" ]; then
+            echo "Every job got a runner, so this failure is real. Not re-running."
+            exit 0
+          fi
+          echo "Never started: $unstarted"
+
+          # Re-running an old run would put it back in CI's concurrency group and cancel
+          # the newer run for the same branch. Only re-run the latest one.
+          latest=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs?branch=$BRANCH&event=$EVENT&per_page=1" \
+            --jq '.workflow_runs[0].id // empty')
+          if [ -n "$latest" ] && [ "$latest" != "$RUN_ID" ]; then
+            echo "A newer run ($latest) exists for $BRANCH. Not re-running $RUN_ID."
+            exit 0
+          fi
+
+          gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs"
+          echo "Re-ran the failed jobs of run $RUN_ID (attempt $((ATTEMPT + 1)) of 3)."

@@ -20,13 +20,14 @@ jobs:
   #
   # No windows-latest: tests/CMakeLists.txt keeps assert() live with a GCC/Clang
   # `-UNDEBUG`, which MSVC does not accept.
+  #
+  # No macos-latest either: the macOS build job below runs these same tests, so a run
+  # asks GitHub for one macOS machine instead of two. See retry-unstarted.yml for why
+  # that matters.
   cpp-tests:
-    name: C++ unit tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    name: C++ unit tests (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
 
@@ -51,6 +52,7 @@ jobs:
   sanitizers:
     name: C++ unit tests (UBSan + ASan)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
 
@@ -86,9 +88,19 @@ jobs:
   # rather than a mistake in this file. Windows survived it (MSBuild's default is
   # sane) and macOS only crawled, 45 minutes of thrashing instead of dying, so Linux
   # was the one runner that failed outright.
+  #
+  # On macOS this job also runs the C++ unit tests (the cpp-tests tier above), because
+  # GitHub often has no macOS arm64 machine free: a queued macOS job that nothing picks
+  # up within 15 minutes is cancelled and fails the run. One macOS job per run halves
+  # the odds of that, and retry-unstarted.yml re-runs the ones that still miss.
+  #
+  # timeout-minutes is well above a normal build (4 to 10 minutes on these runners) and
+  # well below GitHub's 6-hour default, so a build that thrashes the way the uncapped
+  # `make -j` once did fails in under an hour instead of holding a runner all day.
   build:
     name: Build extension (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -104,6 +116,19 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel 4
 
+      # The cpp-tests tier, run here on macOS only (see the note above this job).
+      - name: Configure C++ unit tests
+        if: runner.os == 'macOS'
+        run: cmake -S tests -B tests/build -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build C++ unit tests
+        if: runner.os == 'macOS'
+        run: cmake --build tests/build --parallel 4
+
+      - name: Run C++ unit tests
+        if: runner.os == 'macOS'
+        run: ctest --test-dir tests/build --output-on-failure
+
   # The tests that need a live PhysicsServer3D: body_test_motion against a real BSP
   # hull, projectile traces, angular damping, kinematic transform freshness, contact
   # points. Nothing below the engine can reach these, which makes this the only tier
@@ -111,6 +136,7 @@ jobs:
   engine-tests:
     name: Engine tests
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:

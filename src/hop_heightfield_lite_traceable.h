@@ -43,11 +43,11 @@ public:
 
 	uintptr_t user_id = 2; // what its hits' user_id names
 
-	bool liquid_at(const F u[3]) const { return u[2] < water_; }
+	bool liquid_at(const F u[3]) const { return u[up_axis] < water_; }
 
 	// Into a cleared hit; true if the move started inside and the hit is the way out.
 	bool trace(hop::lite::trace_hit<F> & result, const lite_move<UnitsPerMetre> & m) {
-		return trace_ground(result, grids_.grid(m.hull), m.a, m.b, m.d, m.e[2].raw);
+		return trace_ground(result, grids_.grid(m.hull), m.a, m.b, m.d, m.e[up_axis].raw);
 	}
 
 	void get_bound(hop::aa_box<F> & result) override { result = bound_; }
@@ -59,8 +59,8 @@ public:
 		trace(result, lite_move<UnitsPerMetre>(c, seg));
 	}
 
-	// Q16 map units: the surface's height under (x, y), and its slope (rise per unit, Q16) along x
-	// and y. Off the grid, the nearest edge cell's plane.
+	// Q16 map units: the surface's height under (x, y), y being across_axis's, and its slope (rise
+	// per unit, Q16) along x and y. Off the grid, the nearest edge cell's plane.
 	static int32_t height(const field_t & f, int32_t x, int32_t y, int32_t * dx = nullptr, int32_t * dy = nullptr) {
 		const F u = f.cells(0, F::from_raw(x)), v = f.cells(1, F::from_raw(y));
 		const field_plane<F> p = field_plane_at(f, u, v);
@@ -91,7 +91,7 @@ private:
 	bool trace_ground(hop::lite::trace_hit<F> & result, const field_t & f, const F a[3], const F b[3],
 	                  const F d[3], int32_t below) {
 		int32_t dx, dy;
-		const int32_t clear = a[2].raw - below - height(f, a[0].raw, a[1].raw, &dx, &dy);
+		const int32_t clear = a[up_axis].raw - below - height(f, a[0].raw, a[across_axis].raw, &dx, &dy);
 		if (clear < ground_skin) {
 			// Touching it, or in it, and moving along it or off it: not blocked by it (the
 			// traceable's rule), and lite drops such a hit. But reported, the touch would hide
@@ -103,7 +103,10 @@ private:
 			// Along or off, against the normal unnormalised, (-dx, -dy, 1): at least unit length,
 			// so a move it calls along is along the normal too, and no root or divide is needed.
 			// On a steep slope one just into the normal can read as into this: lite keeps that hit.
-			const F m[3] = { F::from_raw(-dx), F::from_raw(-dy), F::from_int(1) };
+			F m[3];
+			m[0] = F::from_raw(-dx);
+			m[across_axis] = F::from_raw(-dy);
+			m[up_axis] = F::from_int(1);
 			if (lite_into(d, m) >= -along_slop) {
 				sweep_ground(result, f, a, b, d, below - (ground_skin - clear));
 				return false;
@@ -111,11 +114,11 @@ private:
 		}
 		if (clear < 0) {
 			F n[3];
-			normal(f, a[0].raw, a[1].raw, n);
+			normal(f, a[0].raw, a[across_axis].raw, n);
 			result.hit = true;
 			result.time = F {};
 			result.normal = { n[0], n[1], n[2] };
-			result.depth = U::to_metres(F::from_raw(-clear) * n[2]); // the rise, along the normal
+			result.depth = U::to_metres(F::from_raw(-clear) * n[up_axis]); // the rise, along the normal
 			result.user_id = user_id;
 			return true;
 		}

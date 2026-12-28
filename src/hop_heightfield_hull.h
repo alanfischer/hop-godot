@@ -27,7 +27,9 @@
 // grid, as every box gets a hull: one no fine enough grid fits is grown a little wider.
 // test_heightfield_hull measures both.
 //
-// The frame is GoldSrc's: x and y across the grid, z up. Point (i, j) is at
+// The frame is GoldSrc's: x and y across the grid, z up; or with HOPBSP_UP 1 (hop_bsp_hull.h),
+// Godot's, where the grid's y is z. A cell's spacing may be negative: the grid then runs the other
+// way along that axis. Point (i, j) is at
 // origin + (i * cell[0], j * cell[1]) and its height is heights.at(i, j). Each cell is
 // split along its diagonal (i, j)-(i+1, j+1), as hop's heightfield_traceable and Godot's
 // HeightMapShape3D split it, so a point sweep meets the same triangles they do.
@@ -141,7 +143,10 @@ inline bool field_height(const heightfield<S, H> &f, same_t<S> x, same_t<S> y, S
 // perpendicular one.
 template <typename S, typename H>
 inline S field_normal(const heightfield<S, H> &f, const field_plane<S> &p, S n[3]) {
-	S g[3] = { -(p.a / f.cell[0]), -(p.b / f.cell[1]), hull_math<S>::lit(1.0) };
+	S g[3];
+	g[0] = -(p.a / f.cell[0]);
+	g[across_axis] = -(p.b / f.cell[1]);
+	g[up_axis] = hull_math<S>::lit(1.0);
 	const S len = hull_math<S>::length(g);
 	for (int k = 0; k < 3; ++k) n[k] = g[k] / len;
 	return len;
@@ -244,14 +249,14 @@ inline hull_trace<S> heightfield_sweep(const heightfield<S, H> &f, const same_t<
 	const S zero {};
 	// Wholly above the highest ground, with a hair for rounding: nothing to meet. The hair
 	// comes off this side, as top may be the largest S.
-	const S low = start[2] < end[2] ? start[2] : end[2];
+	const S low = start[up_axis] < end[up_axis] ? start[up_axis] : end[up_axis];
 	if (low - below - hull_math<S>::lit(1.0 / 64) > f.top) return tr;
 
 	// In cells from point (0, 0). A move straight up or down crosses no cells: no divide.
-	const S u0 = f.cells(0, start[0]), v0 = f.cells(1, start[1]);
+	const S u0 = f.cells(0, start[0]), v0 = f.cells(1, start[across_axis]);
 	const S du = end[0] == start[0] ? zero : (end[0] - start[0]) / f.cell[0];
-	const S dv = end[1] == start[1] ? zero : (end[1] - start[1]) / f.cell[1];
-	const S dz = end[2] - start[2];
+	const S dv = end[across_axis] == start[across_axis] ? zero : (end[across_axis] - start[across_axis]) / f.cell[1];
+	const S dz = end[up_axis] - start[up_axis];
 
 	S lo = zero, hi = hull_math<S>::lit(1.0);
 	if (!field_detail::clip(u0, du, FM::from_int(f.width - 1), lo, hi)) return tr;
@@ -259,7 +264,7 @@ inline hull_trace<S> heightfield_sweep(const heightfield<S, H> &f, const same_t<
 
 	// The clearance at t, over one triangle's plane: the bottom's height above it.
 	auto clearance = [&](const field_plane<S> &p, S t) {
-		return start[2] + dz * t - below - p.at(u0 + du * t, v0 + dv * t);
+		return start[up_axis] + dz * t - below - p.at(u0 + du * t, v0 + dv * t);
 	};
 
 	// The surface is linear between the lines the sweep crosses, so the clearance is too:

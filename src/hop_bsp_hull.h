@@ -28,7 +28,20 @@
 // in Q16.16 throughout, so a fixed16 trace needs its coordinates under 32,768 units, which
 // GoldSrc's +-4,096 world is well inside.
 
+// Which axis is up: 2, GoldSrc's z, unless HOPBSP_UP says 1, for a map whose converter turned it
+// into Godot's axes (x, y, z = GoldSrc's -x, z, y). The walk itself treats all three alike; what
+// knows up from across is the hulls' boxes, the heightfield, and hull_push_out's `prefer`. A
+// plane of type 0 to 2 must face along plus that axis: a converter that turns x round flips it, swapping its
+// nodes' children. The same in every file of a program.
+#ifndef HOPBSP_UP
+#define HOPBSP_UP 2
+#endif
+
 namespace hopbsp {
+
+inline constexpr int up_axis = HOPBSP_UP;
+inline constexpr int across_axis = 3 - up_axis; // the level axis that isn't x
+static_assert(up_axis == 1 || up_axis == 2, "up is y or z");
 
 // Trace crosspoints are placed this far on the near side of the plane, so a
 // trace that stops on a surface never ends up microscopically inside it. Quake's
@@ -60,7 +73,7 @@ inline constexpr double CONTACT_TIE_BAND = 0.08;
 
 // Engine-baked hull box sizes (Half-Life). These live in the engine, not the
 // file: the compiler expanded the clipnode trees for exactly these boxes, so a
-// consumer has to know them to pick a hull and offset the traced point.
+// consumer has to know them to pick a hull and offset the traced point. In the file's axes, z up.
 struct hull_size {
 	double mins[3];
 	double maxs[3];
@@ -933,8 +946,8 @@ template <typename S>
 inline bool against_the_sweep(const S dir[3], same_t<S> dist, const same_t<S> *prefer) {
 	if (prefer == nullptr) return false;
 	const S ax = prefer[0] < 0 ? -prefer[0] : prefer[0];
-	const S ay = prefer[1] < 0 ? -prefer[1] : prefer[1];
-	const int axis = ax >= ay ? 0 : 1;
+	const S ay = prefer[across_axis] < 0 ? -prefer[across_axis] : prefer[across_axis];
+	const int axis = ax >= ay ? 0 : across_axis;
 	const S want = prefer[axis];
 	if (dir[axis] * want >= 0) return false;  // not pointing against the sweep
 	const S travel = want < 0 ? -want : want;

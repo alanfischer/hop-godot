@@ -1,7 +1,7 @@
 // A level for hop::lite: what its traceables share, and lite_level, which makes one traceable of
 // two (a BSP and a heightfield: hop_bsp_lite_traceable.h, hop_heightfield_lite_traceable.h).
 //
-// hop::lite runs in fixed16 for machines without floats (the GBA). It works in metres, z up:
+// hop::lite runs in fixed16 for machines without floats (the GBA). It works in metres, z up (or y: HOPBSP_UP):
 // fixed16 holds ±32768, and lite's rounded-edge solve squares a body's offset times its move,
 // which in map units runs past that for a body moving 20 units a tick. A level is in map units,
 // so its traceables convert at their edge: metres to map units is a multiply of the raw value,
@@ -18,6 +18,8 @@
 #include <stdint.h>
 
 #include <hop/lite.h>
+
+#include "hop_bsp_hull.h"
 
 // Inline everything a function calls: bsp_lite_traceable::trace_map, so the hull walk runs inlined
 // there, with the sweep's parameters as constants. On ARM (the GBA) only, where the walk called out
@@ -67,7 +69,12 @@ inline int lite_hull_for_size(lite_scalar sx, lite_scalar sz) {
 }
 
 // HULL_SIZES's half extents, in integers: that table is doubles.
-inline constexpr int lite_hull_half[4][3] = { { 0, 0, 0 }, { 16, 16, 36 }, { 32, 32, 32 }, { 16, 16, 18 } };
+inline constexpr int lite_hull_half[4][3] = {
+	{ 0, 0, 0 },
+	{ 16, up_axis == 1 ? 36 : 16, up_axis == 2 ? 36 : 16 },
+	{ 32, 32, 32 },
+	{ 16, up_axis == 1 ? 18 : 16, up_axis == 2 ? 18 : 16 },
+};
 
 // A move in map units: the mover's box e (half extents, to 1/256 unit) moving from a to b,
 // its centre; d = b - a. The box is rounded because, read from metres, a box is a hair off its
@@ -87,7 +94,7 @@ template <int32_t UnitsPerMetre> struct lite_move {
 		U::to_units(seg.direction, d);
 		for (int i = 0; i < 3; ++i)
 			b[i] = a[i] + d[i];
-		hull = lite_hull_for_size(e[0] + e[0], e[2] + e[2]);
+		hull = lite_hull_for_size(e[0] + e[0], e[up_axis] + e[up_axis]);
 	}
 };
 

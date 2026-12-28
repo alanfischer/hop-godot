@@ -86,7 +86,7 @@ private:
 		// Hull 0 is expanded by the box as it is walked; a sized hull has its box in its tree,
 		// and is traced from the point that puts the mover's low corner on the hull's. extent:
 		// the box the hull behaves as, for a push-out.
-		const int hi = lite_hull_for_size(e[0] + e[0], e[2] + e[2]);
+		const int hi = lite_hull_for_size(e[0] + e[0], e[up_axis] + e[up_axis]);
 		const hull<F> & h = hulls_[hi];
 		const bool has_box = hi == 0 && (e[0].raw | e[1].raw | e[2].raw) != 0;
 		const F none[3] = {};

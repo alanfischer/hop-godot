@@ -43,6 +43,9 @@
 
 namespace hopbsp {
 
+// It walks its grid z up and turns the results to Godot's axes itself: HOPBSP_UP=1 is for the lite traceables.
+static_assert(up_axis == 2, "hop_heightfield_traceable.h takes hop_bsp_hull.h's default, z up");
+
 template <typename T>
 class HopHeightfieldTraceable : public hop::traceable<T> {
 public:

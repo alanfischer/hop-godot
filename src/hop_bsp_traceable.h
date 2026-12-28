@@ -29,6 +29,9 @@
 
 namespace hopbsp {
 
+// It walks the BSP z up and turns the results to Godot's axes itself: HOPBSP_UP=1 is for the lite traceables.
+static_assert(up_axis == 2, "hop_bsp_traceable.h takes hop_bsp_hull.h's default, z up");
+
 // How far the body carrying a traceable moved over the last step, in world space.
 // Recorded for every kinematic body, which is what every brush mover is.
 //

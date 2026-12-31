@@ -197,6 +197,7 @@ std::shared_ptr<hop::shape<hop_scalar>> HopShapeData::make_hop_shape(const Trans
 	Basis scale_basis = rot_basis.transposed() * p_local_xform.basis; // scale, rotation stripped
 
 	auto shape = build_shape_geometry(scale_basis);
+	built = true;
 	if (shape) {
 		shape->set_local_rotation(to_hop_mat3(rot_basis));
 		shape->set_local_position(to_hop(p_local_xform.origin));

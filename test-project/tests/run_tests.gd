@@ -16,6 +16,7 @@ const SUITES := [
 	preload("res://tests/test_body_inertia.gd"),
 	preload("res://tests/test_flush_reports.gd"),
 	preload("res://tests/test_heightmap_hull.gd"),
+	preload("res://tests/test_shape_resize.gd"),
 ]
 
 var _pass := 0

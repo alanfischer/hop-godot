@@ -19,6 +19,7 @@ struct HopShapeData {
 	Variant data;
 	float margin = 0.0f;
 	float custom_solver_bias = 0.0f;
+	bool built = false;  // some body or area has geometry made from this, so new data must reach it
 
 	// No traceables are cached here. Each make_hop_shape builds its own and hands
 	// ownership to the hop::shape it returns, so the geometry lives exactly as long

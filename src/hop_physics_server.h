@@ -57,6 +57,8 @@ public:
 
 	// Helpers
 	void rebuild_body_shapes(HopBodyData *body);
+	void build_body_shapes(HopBodyData *body);
+	void mark_body_bvh_dirty(HopBodyData *body, HopSpaceData *space);
 	// GoldSrc BSP hull collision. A body whose node carries goldsrc-godot's
 	// "bsp_model" metadata is a carrier: its trimesh/convex shapes stand in for a
 	// real BSP hull, and we trace the hull instead. Returns false (leaving the

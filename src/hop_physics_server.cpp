@@ -139,6 +139,20 @@ void HopPhysicsServer::_shape_set_data(const RID &p_shape, const Variant &p_data
 	HopShapeData *s = shape_owner.get_or_null(p_shape);
 	if (!s) return;
 	s->set_data(s->type, p_data);
+
+	// Bodies and areas hold geometry built from the data, so those that use the shape build it
+	// again. A new shape is given its data before anything uses it, and skips the search.
+	if (!s->built) return;
+	auto uses = [&](const auto &shapes) {
+		return std::any_of(shapes.begin(), shapes.end(), [&](const auto &e) { return e.shape_rid == p_shape; });
+	};
+	body_owner.for_each([&](HopBodyData *body) {
+		if (!body->hop_solid || !body->space_rid.is_valid() || !uses(body->shapes)) return;
+		rebuild_body_shapes(body);
+	});
+	area_owner.for_each([&](HopAreaData *area) {
+		if (uses(area->shapes)) rebuild_area_shapes(area);
+	});
 }
 
 void HopPhysicsServer::_shape_set_custom_solver_bias(const RID &p_shape, float p_bias) {
@@ -686,8 +700,26 @@ void HopPhysicsServer::apply_rolling_friction(HopBodyData *body) {
 	body->hop_solid->set_material(m);
 }
 
+// The body's geometry, and all that follows from it, after its shapes or its scale change.
 void HopPhysicsServer::rebuild_body_shapes(HopBodyData *body) {
 	if (!body || !body->hop_solid) return;
+	const hop::aa_box<hop_scalar> was = body->hop_solid->get_local_bound();
+	build_body_shapes(body);
+	update_body_inertia(body);
+	HopSpaceData *space = space_owner.get_or_null(body->space_rid);
+	if (!space) return;
+	const hop::aa_box<hop_scalar> &now = body->hop_solid->get_local_bound();
+	if (was.mins != now.mins || was.maxs != now.maxs) mark_body_bvh_dirty(body, space);
+	space->simulator->wake_touching(body->hop_solid.get());
+}
+
+// A query before the next step has to find the body where it is now.
+void HopPhysicsServer::mark_body_bvh_dirty(HopBodyData *body, HopSpaceData *space) {
+	if (body->mode == PhysicsServer3D::BODY_MODE_STATIC) space->bvh_manager.mark_dirty();
+	else space->bvh_manager.mark_dynamic_moved();
+}
+
+void HopPhysicsServer::build_body_shapes(HopBodyData *body) {
 	apply_rolling_friction(body);   // reads the shape list, so it answers to every early exit below
 	body->hop_solid->remove_all_shapes();
 
@@ -746,7 +778,7 @@ void HopPhysicsServer::add_body_to_space(HopBodyData *body, HopSpaceData *space)
 	}
 	body->sync_to_hop();
 	body->stepped = false;  // a new space's first step has not run yet (see _flush_queries)
-	rebuild_body_shapes(body);
+	build_body_shapes(body);
 	space->simulator->add_solid(body->hop_solid);
 	// The player (KINEMATIC CharacterBody3D) resolves via sweep-and-slide; dynamic/static
 	// bodies use speculative. Applied here in case mode was set before the solid existed.
@@ -1193,6 +1225,12 @@ void HopPhysicsServer::_body_set_state(const RID &p_body, PhysicsServer3D::BodyS
 				// set_position calls activate() — re-deactivate static bodies
 				if (body->mode == PhysicsServer3D::BODY_MODE_STATIC) {
 					body->hop_solid->deactivate();
+					// hop takes a static solid to stay put: what sleeps on it has to be woken.
+					HopSpaceData *space = space_owner.get_or_null(body->space_rid);
+					if (space && body->transform != old_transform) {
+						mark_body_bvh_dirty(body, space);
+						space->simulator->wake_touching(body->hop_solid.get());
+					}
 				}
 			}
 		} break;
@@ -2558,6 +2596,12 @@ void HopPhysicsServer::_step(float p_step) {
 		body_owner.for_each([&](HopBodyData *body) {
 			if (!body->hop_solid || body->mode != PhysicsServer3D::BODY_MODE_KINEMATIC) return;
 			if (!body->space_rid.is_valid()) return;
+
+			// hop leaves what sleeps on it asleep unless it is hit, so one that sinks or slides
+			// from under a sleeper has to wake it.
+			if (body->transform != body->sweep_prev_transform)
+				if (HopSpaceData *space = space_owner.get_or_null(body->space_rid))
+					space->simulator->wake_touching(body->hop_solid.get());
 
 			// The sweep runs from where the body was at the last step to where Godot
 			// has since put it. Both ends are read off the body, never off the solid:
